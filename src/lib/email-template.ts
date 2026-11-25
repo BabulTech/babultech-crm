@@ -102,6 +102,13 @@ export interface DocumentEmail {
    * `message` when given; cleaned again here before it is sent.
    */
   messageHtml?: string | null;
+  /**
+   * HTML built by the server with every value already escaped (e.g. a report
+   * table). Placed as is, not run through the rich-text cleaner, which would
+   * strip tables. `message` still supplies the plain-text part. Never pass
+   * anything a user typed here.
+   */
+  trustedHtml?: string | null;
   summary: SummaryRow[];
   /** Optional call to action, e.g. a link back to a portal. */
   action?: { label: string; url: string };
@@ -186,7 +193,7 @@ function masthead(b: EmailBranding): string {
 }
 
 export function renderDocumentEmail(input: DocumentEmail): { html: string; text: string } {
-  const { branding: b, documentTitle, summary, action, senderName, senderTitle, messageHtml } = input;
+  const { branding: b, documentTitle, summary, action, senderName, senderTitle, messageHtml, trustedHtml } = input;
   // A rich-text template supplies the plain version too, for the text part
   // and the inbox preview line.
   const message = messageHtml ? richTextToLines(messageHtml) : input.message;
@@ -261,7 +268,7 @@ export function renderDocumentEmail(input: DocumentEmail): { html: string; text:
     </td></tr>
 
     <tr><td style="padding:28px 32px 8px;">
-      ${messageHtml ? richParagraphs(messageHtml, b.textColor, b.brandColorDark) : paragraphs(message, b.textColor)}
+      ${trustedHtml ? trustedHtml : messageHtml ? richParagraphs(messageHtml, b.textColor, b.brandColorDark) : paragraphs(message, b.textColor)}
     </td></tr>
 
     ${
