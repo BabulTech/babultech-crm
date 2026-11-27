@@ -245,6 +245,67 @@ export async function listMeetingsFor(entityType: MeetingEntity, entityId: strin
 }
 
 // ---------------------------------------------------------------------------
+// The dashboard: find who to meet, and my upcoming meetings
+// ---------------------------------------------------------------------------
+
+export interface MeetingTarget { entityType: MeetingEntity; id: string; name: string; detail: string | null }
+
+/** Prospects, leads and contacts matching the text, among those the person may see. */
+export async function searchMeetingTargets(text: string): Promise<MeetingTarget[]> {
+  const auth = await authorize();
+  if (!auth.ok || auth.user.userType !== "INTERNAL" || auth.user.partnerId) return [];
+  const q = text.trim().replace(/[%_,()*\\]/g, " ").trim();
+  if (q.length < 2) return [];
+  const like = `%${q}%`;
+  const db = await supabaseServer();
+  const me = auth.user;
+  const [prospects, leads, contacts] = await Promise.all([
+    can(me, READ.Prospect)
+      ? db.from("prospect").select("id, \"businessName\", industry").ilike("businessName", like).limit(8)
+      : Promise.resolve({ data: [] as { id: string; businessName: string; industry: string | null }[] }),
+    can(me, READ.Lead)
+      ? db.from("lead").select("id, \"firstName\", \"lastName\", \"companyName\", email").is("deletedAt", null)
+          .or(`firstName.ilike.${like},lastName.ilike.${like},companyName.ilike.${like},email.ilike.${like}`).limit(8)
+      : Promise.resolve({ data: [] as { id: string; firstName: string | null; lastName: string | null; companyName: string | null; email: string | null }[] }),
+    can(me, READ.Contact)
+      ? db.from("contact").select("id, \"firstName\", \"lastName\", email, account:account ( name )").is("deletedAt", null)
+          .or(`firstName.ilike.${like},lastName.ilike.${like},email.ilike.${like}`).limit(8)
+      : Promise.resolve({ data: [] as { id: string; firstName: string | null; lastName: string | null; email: string | null; account: unknown }[] }),
+  ]);
+  const name = (f: string | null, l: string | null) => `${f ?? ""} ${l ?? ""}`.trim();
+  return [
+    ...(prospects.data ?? []).map((p) => ({ entityType: "Prospect" as const, id: p.id, name: p.businessName, detail: p.industry ?? null })),
+    ...(leads.data ?? []).map((l) => ({ entityType: "Lead" as const, id: l.id, name: name(l.firstName, l.lastName) || l.companyName || "Lead", detail: [l.companyName, l.email].filter(Boolean).join(" · ") || null })),
+    ...(contacts.data ?? []).map((c) => {
+      const acc = (Array.isArray(c.account) ? c.account[0] : c.account) as { name?: string } | null;
+      return { entityType: "Contact" as const, id: c.id, name: name(c.firstName, c.lastName) || c.email || "Contact", detail: [acc?.name, c.email].filter(Boolean).join(" · ") || null };
+    }),
+  ];
+}
+
+export interface UpcomingMeeting { id: string; title: string; startAt: string; durationMinutes: number; meetingType: string; location: string | null; entityType: MeetingEntity; entityId: string; entityName: string | null }
+
+/** My next meetings: ones I organise or was invited to as a colleague. */
+export async function listMyUpcomingMeetings(limit = 5): Promise<UpcomingMeeting[]> {
+  const auth = await authorize();
+  if (!auth.ok || auth.user.userType !== "INTERNAL" || auth.user.partnerId) return [];
+  const db = supabaseAdmin();
+  const { data: invited } = await db.from("meeting_attendee").select("\"meetingId\"").eq("userId", auth.user.id).limit(500);
+  const ids = Array.from(new Set((invited ?? []).map((r) => r.meetingId)));
+  // Still showing a meeting that started up to its own length ago (in progress).
+  const since = new Date(Date.now() - 3 * 3_600_000).toISOString();
+  let query = db.from("meeting")
+    .select("id, title, \"startAt\", \"durationMinutes\", \"meetingType\", location, \"entityType\", \"entityId\", \"entityName\"")
+    .eq("status", "SCHEDULED").gte("startAt", since).order("startAt").limit(limit + 10);
+  query = ids.length ? query.or(`organizerId.eq.${auth.user.id},id.in.(${ids.join(",")})`) : query.eq("organizerId", auth.user.id);
+  const { data } = await query;
+  const now = Date.now();
+  return ((data ?? []) as UpcomingMeeting[])
+    .filter((m) => new Date(m.startAt).getTime() + m.durationMinutes * 60_000 > now)
+    .slice(0, limit);
+}
+
+// ---------------------------------------------------------------------------
 // Sending
 // ---------------------------------------------------------------------------
 

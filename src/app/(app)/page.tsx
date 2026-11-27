@@ -1,4 +1,5 @@
 import { TimesheetPulse } from "@/components/timesheet-pulse";
+import { UpcomingMeetingsCard } from "@/components/meetings-panel";
 import Link from "next/link";
 import {
   AlertTriangle, Target, Receipt, FolderKanban, LifeBuoy, Handshake,
@@ -520,6 +521,8 @@ export default async function DashboardPage({
       </div>
 
       <TimesheetPulse />
+
+      <UpcomingMeetingsCard />
 
       {/* Only rendered when there is somewhere to switch to. A single tab is
           not a choice, and a tab strip that never changes anything is noise. */}

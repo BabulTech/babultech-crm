@@ -1,14 +1,14 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
-import { CalendarPlus, ChevronLeft, ChevronRight, X, Video, Phone, MapPin, Clock, Users } from "lucide-react";
+import { useEffect, useMemo, useState, useTransition } from "react";
+import { CalendarPlus, ChevronLeft, ChevronRight, X, Video, Phone, MapPin, Clock, Users, Search } from "lucide-react";
 import { Alert, Badge, Button, Field, Input, Select, Textarea } from "@/components/ui";
 import { FormDialog } from "@/components/form-dialog";
 import { softReload } from "@/components/soft-navigation";
 import { cn } from "@/lib/utils";
 import {
-  bookMeeting, cancelMeeting, getBookingContext, rescheduleMeeting,
-  type BookingContext, type MeetingEntity, type MeetingPerson, type MeetingRow,
+  bookMeeting, cancelMeeting, getBookingContext, rescheduleMeeting, searchMeetingTargets,
+  type BookingContext, type MeetingEntity, type MeetingPerson, type MeetingRow, type MeetingTarget,
 } from "@/server/meetings";
 
 // ---------------------------------------------------------------------------
@@ -167,8 +167,15 @@ function DateTimePicker({
 // Book a Meeting
 // ---------------------------------------------------------------------------
 
-export function BookMeetingButton({ entityType, entityId }: { entityType: MeetingEntity; entityId: string }) {
+/**
+ * With entityType and entityId (a record page) it books against that record.
+ * Without them (the dashboard) it first asks who the meeting is with.
+ */
+export function BookMeetingButton({ entityType: fixedType, entityId: fixedId }: { entityType?: MeetingEntity; entityId?: string }) {
   const [open, setOpen] = useState(false);
+  const [target, setTarget] = useState<{ entityType: MeetingEntity; entityId: string } | null>(fixedType && fixedId ? { entityType: fixedType, entityId: fixedId } : null);
+  const entityType = target?.entityType;
+  const entityId = target?.entityId;
   const [ctx, setCtx] = useState<BookingContext | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -189,8 +196,14 @@ export function BookMeetingButton({ entityType, entityId }: { entityType: Meetin
 
   function openDialog() {
     setOpen(true); setError(null); setDone(null); setStep(1); setDate(null); setSlot(null);
+    if (fixedType && fixedId) load(fixedType, fixedId);
+    else { setTarget(null); setCtx(null); }
+  }
+  function load(type: MeetingEntity, id: string) {
+    setTarget({ entityType: type, entityId: id });
+    setError(null);
     startLoad(async () => {
-      const r = await getBookingContext(entityType, entityId);
+      const r = await getBookingContext(type, id);
       if (!r.ok) return setError(r.error);
       setCtx(r.data);
       setTimeZone(r.data.timeZone);
@@ -213,6 +226,7 @@ export function BookMeetingButton({ entityType, entityId }: { entityType: Meetin
 
   function submit() {
     if (!date || slot === null) return setError("Pick a date and time.");
+    if (!entityType || !entityId) return setError("Choose who the meeting is with.");
     const startAt = zoned(date, slot, timeZone).toISOString();
     start(async () => {
       setError(null);
@@ -243,6 +257,8 @@ export function BookMeetingButton({ entityType, entityId }: { entityType: Meetin
               <Alert tone="success">{done}</Alert>
               <div className="flex justify-end"><Button onClick={() => setOpen(false)}>Done</Button></div>
             </div>
+          ) : !target ? (
+            <TargetPicker onPick={(t) => load(t.entityType, t.id)} />
           ) : loading || !ctx ? (
             !error && <p className="text-sm text-muted-foreground">Loading…</p>
           ) : step === 1 ? (
@@ -261,7 +277,10 @@ export function BookMeetingButton({ entityType, entityId }: { entityType: Meetin
               </div>
               <DateTimePicker timeZone={timeZone} busy={ctx.busy} date={date} slot={slot} minutes={minutes} onDate={(d) => { setDate(d); setSlot(null); }} onSlot={setSlot} />
               <div className="flex items-center justify-between gap-3 border-t pt-3">
-                <span className="text-sm text-muted-foreground">{whenText ?? "Pick a date, then a time."}</span>
+                <span className="text-sm text-muted-foreground">
+                  {!fixedType && <button type="button" className="mr-3 text-primary hover:underline" onClick={() => { setTarget(null); setCtx(null); }}>Change person</button>}
+                  {whenText ?? "Pick a date, then a time."}
+                </span>
                 <Button disabled={!whenText} onClick={() => { setError(null); setStep(2); }}>Next</Button>
               </div>
             </>
@@ -334,6 +353,49 @@ export function BookMeetingButton({ entityType, entityId }: { entityType: Meetin
         </div>
       </FormDialog>
     </>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Who is it with? (dashboard)
+// ---------------------------------------------------------------------------
+
+const TYPE_TONE: Record<MeetingEntity, "info" | "success" | "neutral"> = { Prospect: "neutral", Lead: "info", Contact: "success" };
+
+function TargetPicker({ onPick }: { onPick: (t: MeetingTarget) => void }) {
+  const [q, setQ] = useState("");
+  const [results, setResults] = useState<MeetingTarget[] | null>(null);
+  const [busy, start] = useTransition();
+  useEffect(() => {
+    if (q.trim().length < 2) { setResults(null); return; }
+    const t = setTimeout(() => start(async () => setResults(await searchMeetingTargets(q))), 250);
+    return () => clearTimeout(t);
+  }, [q]);
+  return (
+    <div className="space-y-3">
+      <Field label="Who is it with?">
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search prospects, leads and contacts by name, company or email" className="pl-8" />
+        </div>
+      </Field>
+      {busy && <p className="text-sm text-muted-foreground">Searching…</p>}
+      {!busy && results && !results.length && <p className="text-sm text-muted-foreground">No prospect, lead or contact matches “{q.trim()}”.</p>}
+      {results && results.length > 0 && (
+        <div className="max-h-80 divide-y overflow-y-auto rounded-md border">
+          {results.map((r) => (
+            <button key={r.entityType + ":" + r.id} type="button" onClick={() => onPick(r)} className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-accent">
+              <Badge tone={TYPE_TONE[r.entityType]}>{r.entityType}</Badge>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-medium">{r.name}</span>
+                {r.detail && <span className="block truncate text-xs text-muted-foreground">{r.detail}</span>}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+      {!results && <p className="text-sm text-muted-foreground">Type at least two letters.</p>}
+    </div>
   );
 }
 
