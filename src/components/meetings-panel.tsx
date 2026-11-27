@@ -6,9 +6,9 @@ import { listMeetingsFor, listMyUpcomingMeetings, type MeetingEntity } from "@/s
 import { BookMeetingButton, MeetingsList } from "./book-meeting";
 
 /** The Meetings card on a prospect, lead or contact page. */
-export async function MeetingsPanel({ entityType, entityId }: { entityType: MeetingEntity; entityId: string }) {
+export async function MeetingsPanel({ entityType, entityId, hideEmpty }: { entityType: MeetingEntity; entityId: string; hideEmpty?: boolean }) {
   const [{ meetings, canBook, meId }, me] = await Promise.all([listMeetingsFor(entityType, entityId), requireUser()]);
-  if (!canBook && !meetings.length) return null;
+  if ((!canBook || hideEmpty) && !meetings.length) return null;
   return (
     <Card>
       <CardHeader><CardTitle>Meetings</CardTitle></CardHeader>
@@ -19,7 +19,7 @@ export async function MeetingsPanel({ entityType, entityId }: { entityType: Meet
   );
 }
 
-const HREF: Record<MeetingEntity, string> = { Prospect: "/prospects", Lead: "/leads", Contact: "/contacts" };
+const HREF: Record<MeetingEntity, string> = { Prospect: "/prospects", Lead: "/leads", Contact: "/contacts", User: "/users", Partner: "/partners", Account: "/accounts" };
 const ICON = { ONLINE: Video, PHONE: Phone, IN_PERSON: MapPin } as const;
 
 /** The dashboard card: my next five meetings, and Book a Meeting. Staff only. */

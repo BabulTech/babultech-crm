@@ -18,13 +18,20 @@ import type { ActionResult } from "./partners";
  * SEQUENCE, so calendars update the event instead of adding another.
  */
 
-export type MeetingEntity = "Prospect" | "Lead" | "Contact";
+export type MeetingEntity = "Prospect" | "Lead" | "Contact" | "User" | "Partner" | "Account";
 
-const READ: Record<MeetingEntity, string> = {
+/** What a person needs to book with each kind of record. Users: any staff member. */
+const READ: Record<MeetingEntity, string | undefined> = {
   Prospect: PERMISSIONS.PROSPECT_READ,
   Lead: PERMISSIONS.LEAD_READ,
   Contact: PERMISSIONS.ACCOUNT_READ,
+  Account: PERMISSIONS.ACCOUNT_READ,
+  Partner: PERMISSIONS.PARTNER_READ,
+  User: undefined,
 };
+const mayRead = (u: SessionUser, t: MeetingEntity) => !READ[t] || can(u, READ[t]!);
+/** Records whose meetings also go on the activity timeline. */
+const ON_TIMELINE: MeetingEntity[] = ["Lead", "Contact", "Account", "Partner"];
 
 export interface MeetingPerson { name: string; email: string; kind: "EXTERNAL" | "INTERNAL"; userId?: string | null }
 
@@ -76,6 +83,35 @@ async function loadRecord(entityType: MeetingEntity, id: string): Promise<{ name
     const name = `${data.firstName ?? ""} ${data.lastName ?? ""}`.trim() || "Contact";
     return { name, accountId: data.accountId ?? null, people: data.email ? [{ name, email: data.email, kind: "EXTERNAL" }] : [] };
   }
+  if (entityType === "User") {
+    const { data } = await supabaseAdmin().from("app_user").select("\"fullName\", email, \"notificationEmail\", \"userType\", \"partnerId\"").eq("id", id).is("deletedAt", null).maybeSingle();
+    if (!data) return null;
+    const internal = (data.userType ?? "INTERNAL") === "INTERNAL" && !data.partnerId;
+    const email = String(data.email || data.notificationEmail || "");
+    return { name: data.fullName, accountId: null, people: email ? [{ name: data.fullName, email, kind: internal ? "INTERNAL" : "EXTERNAL", userId: id }] : [] };
+  }
+  if (entityType === "Account") {
+    const { data } = await db.from("account").select("name").eq("id", id).maybeSingle();
+    if (!data) return null;
+    const { data: cs } = await db.from("contact").select("\"firstName\", \"lastName\", email, \"isPrimary\"").eq("accountId", id).is("deletedAt", null).not("email", "is", null).order("isPrimary", { ascending: false }).limit(1);
+    const c = cs?.[0];
+    return { name: data.name, accountId: id, people: c?.email ? [{ name: `${c.firstName ?? ""} ${c.lastName ?? ""}`.trim() || c.email, email: c.email, kind: "EXTERNAL" }] : [] };
+  }
+  if (entityType === "Partner") {
+    const { data } = await db.from("partner").select("\"displayName\", \"contactId\", \"accountId\"").eq("id", id).maybeSingle();
+    if (!data) return null;
+    const people: MeetingPerson[] = [];
+    if (data.contactId) {
+      const { data: c } = await db.from("contact").select("\"firstName\", \"lastName\", email").eq("id", data.contactId).maybeSingle();
+      if (c?.email) people.push({ name: `${c.firstName ?? ""} ${c.lastName ?? ""}`.trim() || c.email, email: c.email, kind: "EXTERNAL" });
+    }
+    if (!people.length) {
+      // No main contact with an email: their first portal login instead.
+      const { data: u } = await supabaseAdmin().from("app_user").select("id, \"fullName\", email").eq("partnerId", id).eq("status", "ACTIVE").is("deletedAt", null).limit(1);
+      if (u?.[0]?.email) people.push({ name: u[0].fullName, email: u[0].email, kind: "EXTERNAL", userId: u[0].id });
+    }
+    return { name: data.displayName, accountId: data.accountId ?? null, people };
+  }
   const { data } = await db.from("prospect").select("\"businessName\", emails:prospect_email ( email, \"isPrimary\" ), people:prospect_person ( name, email, \"isPrimary\" )").eq("id", id).maybeSingle();
   if (!data) return null;
   const people: MeetingPerson[] = [];
@@ -120,7 +156,7 @@ export async function getBookingContext(entityType: MeetingEntity, entityId: str
 }
 
 const bookSchema = z.object({
-  entityType: z.enum(["Prospect", "Lead", "Contact"]),
+  entityType: z.enum(["Prospect", "Lead", "Contact", "User", "Partner", "Account"]),
   entityId: z.string().uuid(),
   title: z.string().trim().min(1, "Give the meeting a title.").max(255),
   agenda: z.string().max(5000).optional().default(""),
@@ -160,7 +196,7 @@ export async function bookMeeting(input: z.input<typeof bookSchema>): Promise<Ac
 
   // Lead and contact meetings also go on the activity timeline and My Work.
   let activityId: string | null = null;
-  if (d.entityType !== "Prospect") {
+  if (ON_TIMELINE.includes(d.entityType)) {
     activityId = randomUUID();
     const { error } = await db.from("activity").insert({
       id: activityId, activityType: "MEETING", subject: d.title, description: d.agenda || null, ownerUserId: me.id,
@@ -241,7 +277,7 @@ export async function listMeetingsFor(entityType: MeetingEntity, entityId: strin
     const org = (Array.isArray(m.organizer) ? m.organizer[0] : m.organizer) as { fullName?: string } | null;
     return { ...m, organizer: org?.fullName ?? null } as unknown as MeetingRow;
   });
-  return { meetings, canBook: can(auth.user, READ[entityType]), meId: auth.user.id };
+  return { meetings, canBook: mayRead(auth.user, entityType), meId: auth.user.id };
 }
 
 // ---------------------------------------------------------------------------
@@ -260,26 +296,83 @@ export async function searchMeetingTargets(text: string): Promise<MeetingTarget[
   const db = await supabaseServer();
   const me = auth.user;
   const [prospects, leads, contacts] = await Promise.all([
-    can(me, READ.Prospect)
+    mayRead(me, "Prospect")
       ? db.from("prospect").select("id, \"businessName\", industry").ilike("businessName", like).limit(8)
       : Promise.resolve({ data: [] as { id: string; businessName: string; industry: string | null }[] }),
-    can(me, READ.Lead)
+    mayRead(me, "Lead")
       ? db.from("lead").select("id, \"firstName\", \"lastName\", \"companyName\", email").is("deletedAt", null)
           .or(`firstName.ilike.${like},lastName.ilike.${like},companyName.ilike.${like},email.ilike.${like}`).limit(8)
       : Promise.resolve({ data: [] as { id: string; firstName: string | null; lastName: string | null; companyName: string | null; email: string | null }[] }),
-    can(me, READ.Contact)
+    mayRead(me, "Contact")
       ? db.from("contact").select("id, \"firstName\", \"lastName\", email, account:account ( name )").is("deletedAt", null)
           .or(`firstName.ilike.${like},lastName.ilike.${like},email.ilike.${like}`).limit(8)
       : Promise.resolve({ data: [] as { id: string; firstName: string | null; lastName: string | null; email: string | null; account: unknown }[] }),
   ]);
   const name = (f: string | null, l: string | null) => `${f ?? ""} ${l ?? ""}`.trim();
+  const [users, partners, accounts] = await Promise.all([
+    searchUsers(like),
+    mayRead(me, "Partner")
+      ? db.from("partner").select("id, \"displayName\", \"partnerNumber\"").ilike("displayName", like).limit(6)
+      : Promise.resolve({ data: [] as { id: string; displayName: string; partnerNumber: string }[] }),
+    mayRead(me, "Account")
+      ? db.from("account").select("id, name, \"accountType\"").ilike("name", like).is("deletedAt", null).limit(6)
+      : Promise.resolve({ data: [] as { id: string; name: string; accountType: string }[] }),
+  ]);
   return [
+    ...users.map((u) => ({ entityType: "User" as const, id: u.id, name: u.fullName, detail: `${USER_KIND[u.kind]} · ${u.email}` })),
+    ...(partners.data ?? []).map((p) => ({ entityType: "Partner" as const, id: p.id, name: p.displayName, detail: p.partnerNumber ?? null })),
+    ...(accounts.data ?? []).map((a) => ({ entityType: "Account" as const, id: a.id, name: a.name, detail: a.accountType ? a.accountType.charAt(0) + a.accountType.slice(1).toLowerCase() : null })),
     ...(prospects.data ?? []).map((p) => ({ entityType: "Prospect" as const, id: p.id, name: p.businessName, detail: p.industry ?? null })),
     ...(leads.data ?? []).map((l) => ({ entityType: "Lead" as const, id: l.id, name: name(l.firstName, l.lastName) || l.companyName || "Lead", detail: [l.companyName, l.email].filter(Boolean).join(" · ") || null })),
     ...(contacts.data ?? []).map((c) => {
       const acc = (Array.isArray(c.account) ? c.account[0] : c.account) as { name?: string } | null;
       return { entityType: "Contact" as const, id: c.id, name: name(c.firstName, c.lastName) || c.email || "Contact", detail: [acc?.name, c.email].filter(Boolean).join(" · ") || null };
     }),
+  ];
+}
+
+const USER_KIND = { STAFF: "Staff", PARTNER: "Partner user", CUSTOMER: "Customer user" } as const;
+
+/** Active logins of every kind: staff, partner users and customer users. */
+async function searchUsers(like: string) {
+  const { data } = await supabaseAdmin().from("app_user")
+    .select("id, \"fullName\", email, \"userType\", \"partnerId\"")
+    .eq("status", "ACTIVE").is("deletedAt", null)
+    .or(`fullName.ilike.${like},email.ilike.${like}`).order("fullName").limit(8);
+  return (data ?? []).filter((u) => u.email).map((u) => ({
+    id: String(u.id), fullName: String(u.fullName), email: String(u.email),
+    kind: (u.partnerId || u.userType === "PARTNER" ? "PARTNER" : u.userType === "CUSTOMER" ? "CUSTOMER" : "STAFF") as keyof typeof USER_KIND,
+  }));
+}
+
+/** People to add as attendees: users of any kind, contacts and leads, with an email. */
+export async function searchMeetingPeople(text: string): Promise<(MeetingPerson & { detail: string })[]> {
+  const auth = await authorize();
+  if (!auth.ok || auth.user.userType !== "INTERNAL" || auth.user.partnerId) return [];
+  const q = text.trim().replace(/[%_,()*\\]/g, " ").trim();
+  if (q.length < 2) return [];
+  const like = `%${q}%`;
+  const db = await supabaseServer();
+  const me = auth.user;
+  const [users, contacts, leads] = await Promise.all([
+    searchUsers(like),
+    mayRead(me, "Contact")
+      ? db.from("contact").select("\"firstName\", \"lastName\", email, account:account ( name )").is("deletedAt", null).not("email", "is", null)
+          .or(`firstName.ilike.${like},lastName.ilike.${like},email.ilike.${like}`).limit(6)
+      : Promise.resolve({ data: [] as { firstName: string | null; lastName: string | null; email: string | null; account: unknown }[] }),
+    mayRead(me, "Lead")
+      ? db.from("lead").select("\"firstName\", \"lastName\", email, \"companyName\"").is("deletedAt", null).not("email", "is", null)
+          .or(`firstName.ilike.${like},lastName.ilike.${like},companyName.ilike.${like},email.ilike.${like}`).limit(6)
+      : Promise.resolve({ data: [] as { firstName: string | null; lastName: string | null; email: string | null; companyName: string | null }[] }),
+  ]);
+  const nm = (f: string | null, l: string | null, fb: string) => `${f ?? ""} ${l ?? ""}`.trim() || fb;
+  return [
+    ...users.filter((u) => u.id !== me.id).map((u) => ({ name: u.fullName, email: u.email, kind: (u.kind === "STAFF" ? "INTERNAL" : "EXTERNAL") as MeetingPerson["kind"], userId: u.id, detail: USER_KIND[u.kind] })),
+    ...(contacts.data ?? []).map((c) => {
+      const acc = (Array.isArray(c.account) ? c.account[0] : c.account) as { name?: string } | null;
+      return { name: nm(c.firstName, c.lastName, c.email!), email: c.email!, kind: "EXTERNAL" as const, detail: acc?.name ? `Contact · ${acc.name}` : "Contact" };
+    }),
+    ...(leads.data ?? []).map((l) => ({ name: nm(l.firstName, l.lastName, l.email!), email: l.email!, kind: "EXTERNAL" as const, detail: l.companyName ? `Lead · ${l.companyName}` : "Lead" })),
   ];
 }
 

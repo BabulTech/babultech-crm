@@ -1,3 +1,5 @@
+import { BookMeetingButton } from "@/components/book-meeting";
+import { MeetingsPanel } from "@/components/meetings-panel";
 import { TimeSpentSection } from "@/components/time-spent-section";
 import { RecordEmail } from "@/components/record-email";
 import Link from "next/link";
@@ -77,9 +79,11 @@ export default async function AccountDetailPage({
         </Button>
         <FollowControl entityType="Account" entityId={id} />
         <FavoriteControl entityType="Account" entityId={id} label={String(account.name ?? "")} />
+        {!_me.partnerId && _me.userType === "INTERNAL" && <BookMeetingButton entityType="Account" entityId={id} />}
         <RecentMark entityType="Account" entityId={id} label={String(account.name ?? "")} />
         <DeleteControl type="Account" id={id} name={String(account.name ?? "")} />
       </PageHeader>
+      <div className="mb-6"><MeetingsPanel entityType="Account" entityId={id} hideEmpty /></div>
 
       <AccountOnboardingBadge accountId={id} />
 

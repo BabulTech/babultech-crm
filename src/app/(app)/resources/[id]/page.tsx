@@ -1,3 +1,5 @@
+import { BookMeetingButton } from "@/components/book-meeting";
+import { MeetingsPanel } from "@/components/meetings-panel";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getResourceDetail } from "@/server/timesheets";
@@ -70,6 +72,7 @@ export default async function ResourceDetailPage({
           user.department ? ` · ${user.department.name}` : ""
         }. Delivery and time from ${formatDate(data.from)} to ${formatDate(data.to)}.`}
       >
+        {id !== _me.id && <BookMeetingButton entityType="User" entityId={id} />}
         <FilterForm className="flex items-center gap-2">
           <Select name="weeks" defaultValue={String(window)} className="w-36">
             {[4, 8, 12, 26, 52].map((w) => (
@@ -79,6 +82,7 @@ export default async function ResourceDetailPage({
           <Button type="button" variant="secondary">Apply</Button>
         </FilterForm>
       </PageHeader>
+      <div className="mb-6"><MeetingsPanel entityType="User" entityId={id} hideEmpty /></div>
 
       {/* The four numbers that decide whether this person can take more work. */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

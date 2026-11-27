@@ -7,7 +7,7 @@ import { FormDialog } from "@/components/form-dialog";
 import { softReload } from "@/components/soft-navigation";
 import { cn } from "@/lib/utils";
 import {
-  bookMeeting, cancelMeeting, getBookingContext, rescheduleMeeting, searchMeetingTargets,
+  bookMeeting, cancelMeeting, getBookingContext, rescheduleMeeting, searchMeetingPeople, searchMeetingTargets,
   type BookingContext, type MeetingEntity, type MeetingPerson, type MeetingRow, type MeetingTarget,
 } from "@/server/meetings";
 
@@ -320,7 +320,7 @@ export function BookMeetingButton({ entityType: fixedType, entityId: fixedId }: 
                         <Users className="h-3 w-3 text-muted-foreground" />
                         <span className="font-medium">{p.name}</span>
                         {p.name !== p.email && <span className="text-muted-foreground">{p.email}</span>}
-                        {p.kind === "INTERNAL" && <Badge tone="neutral">Team</Badge>}
+                        {p.kind === "INTERNAL" && <Badge tone="neutral">Staff</Badge>}
                         <button type="button" aria-label={`Remove ${p.email}`} onClick={() => setPeople((l) => l.filter((x) => x.email !== p.email))} className="ml-0.5 text-muted-foreground hover:text-foreground">
                           <X className="h-3 w-3" />
                         </button>
@@ -333,12 +333,7 @@ export function BookMeetingButton({ entityType: fixedType, entityId: fixedId }: 
                       onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addTyped(); } }} />
                     <Button type="button" variant="outline" onClick={addTyped} disabled={!extra.trim()}>Add</Button>
                   </div>
-                  {unused.length > 0 && (
-                    <Select value="" onChange={(e) => { const s = unused.find((u) => u.email === e.target.value); if (s) addPerson(s); }}>
-                      <option value="">Add a colleague or contact…</option>
-                      {unused.map((u) => <option key={u.email} value={u.email}>{u.name}{u.kind === "INTERNAL" ? " (team)" : ""}, {u.email}</option>)}
-                    </Select>
-                  )}
+                  <PeopleSearch suggestions={unused} taken={people} onAdd={addPerson} />
                   <p className="text-xs text-muted-foreground">You ({ctx.organizer.email}) are the organiser and get the invitation too.</p>
                 </div>
               </Field>
@@ -360,7 +355,53 @@ export function BookMeetingButton({ entityType: fixedType, entityId: fixedId }: 
 // Who is it with? (dashboard)
 // ---------------------------------------------------------------------------
 
-const TYPE_TONE: Record<MeetingEntity, "info" | "success" | "neutral"> = { Prospect: "neutral", Lead: "info", Contact: "success" };
+const TYPE_TONE: Record<MeetingEntity, "info" | "success" | "neutral" | "warning" | "outline"> = {
+  Prospect: "neutral", Lead: "info", Contact: "success", User: "outline", Partner: "warning", Account: "success",
+};
+
+/**
+ * Find anyone to invite: staff, partner and customer users, contacts and leads.
+ * With nothing typed it offers the record's own suggestions (colleagues, and
+ * contacts on the same account).
+ */
+function PeopleSearch({ suggestions, taken, onAdd }: { suggestions: MeetingPerson[]; taken: MeetingPerson[]; onAdd: (p: MeetingPerson) => void }) {
+  const [q, setQ] = useState("");
+  const [found, setFound] = useState<(MeetingPerson & { detail?: string })[] | null>(null);
+  const [focus, setFocus] = useState(false);
+  const [busy, start] = useTransition();
+  useEffect(() => {
+    if (q.trim().length < 2) { setFound(null); return; }
+    const t = setTimeout(() => start(async () => setFound(await searchMeetingPeople(q))), 250);
+    return () => clearTimeout(t);
+  }, [q]);
+  const isTaken = (e: string) => taken.some((p) => p.email.toLowerCase() === e.toLowerCase());
+  const list = (found ?? suggestions.map((p) => ({ ...p, detail: p.kind === "INTERNAL" ? "Staff" : "Contact" }))).filter((p) => !isTaken(p.email)).slice(0, 12);
+  return (
+    <div className="relative">
+      <div className="relative">
+        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+        <Input value={q} onChange={(e) => setQ(e.target.value)} onFocus={() => setFocus(true)} onBlur={() => setTimeout(() => setFocus(false), 150)}
+          placeholder="Search staff, partner or customer users, contacts and leads" className="pl-8" />
+      </div>
+      {focus && (list.length > 0 || busy || found) && (
+        <div className="absolute z-10 mt-1 max-h-64 w-full divide-y overflow-y-auto rounded-md border bg-card shadow-lg">
+          {busy && <div className="px-3 py-2 text-sm text-muted-foreground">Searching…</div>}
+          {!busy && found && !list.length && <div className="px-3 py-2 text-sm text-muted-foreground">No one found. You can type their email address above.</div>}
+          {list.map((p) => (
+            <button key={p.email} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { onAdd(p); setQ(""); }}
+              className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-accent">
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-medium">{p.name}</span>
+                <span className="block truncate text-xs text-muted-foreground">{p.email}</span>
+              </span>
+              {p.detail && <Badge tone={p.kind === "INTERNAL" ? "outline" : "neutral"}>{p.detail}</Badge>}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function TargetPicker({ onPick }: { onPick: (t: MeetingTarget) => void }) {
   const [q, setQ] = useState("");
@@ -376,11 +417,11 @@ function TargetPicker({ onPick }: { onPick: (t: MeetingTarget) => void }) {
       <Field label="Who is it with?">
         <div className="relative">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search prospects, leads and contacts by name, company or email" className="pl-8" />
+          <Input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search anyone: prospects, leads, contacts, users, partners, accounts" className="pl-8" />
         </div>
       </Field>
       {busy && <p className="text-sm text-muted-foreground">Searching…</p>}
-      {!busy && results && !results.length && <p className="text-sm text-muted-foreground">No prospect, lead or contact matches “{q.trim()}”.</p>}
+      {!busy && results && !results.length && <p className="text-sm text-muted-foreground">No one matches “{q.trim()}”.</p>}
       {results && results.length > 0 && (
         <div className="max-h-80 divide-y overflow-y-auto rounded-md border">
           {results.map((r) => (

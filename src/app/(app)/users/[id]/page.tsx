@@ -1,3 +1,5 @@
+import { BookMeetingButton } from "@/components/book-meeting";
+import { MeetingsPanel } from "@/components/meetings-panel";
 import { RecordEmail } from "@/components/record-email";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -81,11 +83,13 @@ export default async function UserDetailPage({
         <Badge tone={isAdmin ? "danger" : isPartner ? "warning" : "neutral"}>{(user.role?.name ?? "—")}</Badge>
         <Badge tone={statusTone(user.status)}>{humanize(user.status)}</Badge>
         {canViewAs && <ViewAsButton userId={user.id} name={user.fullName} refusal={viewAsBlocked} />}
+        {user.id !== me.id && <BookMeetingButton entityType="User" entityId={user.id} />}
         <Button asChild variant="outline"><Link href={`/users/${user.id}/teams`}>Manage teams</Link></Button>
         <Button asChild variant="outline">
           <Link href={`/users/${user.id}/edit`}>Edit</Link>
         </Button>
       </PageHeader>
+      <div className="mb-6"><MeetingsPanel entityType="User" entityId={user.id} hideEmpty /></div>
 
       {isPartner && (
         <div className="mb-5">

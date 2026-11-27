@@ -1,3 +1,5 @@
+import { BookMeetingButton } from "@/components/book-meeting";
+import { MeetingsPanel } from "@/components/meetings-panel";
 import { RecordEmail } from "@/components/record-email";
 import Link from "next/link";
 import { RecentMark } from "@/components/recent-mark";
@@ -73,9 +75,11 @@ export default async function PartnerDetailPage({
         {can(_me, PERMISSIONS.PARTNER_WRITE) && (
           <Button asChild><Link href={`/partners/${id}/edit`}>Edit</Link></Button>
         )}
+        {!_me.partnerId && _me.userType === "INTERNAL" && <BookMeetingButton entityType="Partner" entityId={id} />}
         <FavoriteControl entityType="Partner" entityId={id} label={String(partner.displayName ?? "")} />
         <RecentMark entityType="Partner" entityId={id} label={String(partner.displayName ?? "")} />
       </PageHeader>
+      <div className="mb-6"><MeetingsPanel entityType="Partner" entityId={id} hideEmpty /></div>
 
       {agreementExpired && (
         <div className="mb-5">
