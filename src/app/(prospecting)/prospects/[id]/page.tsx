@@ -1,3 +1,5 @@
+import { BookMeetingButton } from "@/components/book-meeting";
+import { MeetingsPanel } from "@/components/meetings-panel";
 import { TimeSpentSection } from "@/components/time-spent-section";
 import { FavoriteControl } from "@/components/favorite-control";
 import { RecordEmail } from "@/components/record-email";
@@ -51,6 +53,7 @@ export default async function ProspectPage({ params, searchParams }: { params: P
         description={[p.industry, p.dataset?.name].filter(Boolean).join(" · ") || undefined}
       >
         {nextHref && <Button asChild><Link href={nextHref} prefetch>Next Prospect</Link></Button>}
+        {!isPartner && <BookMeetingButton entityType="Prospect" entityId={p.id} />}
         {!isPartner && <FavoriteControl entityType="Prospect" entityId={p.id} label={p.businessName} />}
         <Badge tone={p.status === "QUALIFIED" ? "success" : p.status === "ARCHIVED" ? "neutral" : "info"}>{PROSPECT_STATUS_LABELS[p.status] ?? p.status}</Badge>
       </PageHeader>
@@ -119,6 +122,7 @@ export default async function ProspectPage({ params, searchParams }: { params: P
             />
           )}
           <RecordEmail entityType="Prospect" entityId={p.id} />
+          {!isPartner && <MeetingsPanel entityType="Prospect" entityId={p.id} />}
           <ProspectTasks prospectId={p.id} campaignId={campaignId} tasks={outreach.tasks as never} canWrite={canWrite} />
           <TagEditor prospectId={p.id} tags={p.tags ?? []} canWrite={canWrite} />
           {canWrite && <ProspectEditor prospect={p as never} datasets={datasets.map((d) => ({ id: d.id, name: d.name }))} />}

@@ -50,6 +50,45 @@ export function icsFile(e: CalendarEvent, uid: string): string {
   ].join("\r\n");
 }
 
+/**
+ * A calendar invitation (METHOD:REQUEST) or cancellation (METHOD:CANCEL).
+ * Gmail, Outlook and Apple Mail show it as a real invite with Accept and
+ * Decline, and put it on the calendar. Keep `uid` the same and raise
+ * `sequence` on every change so the event is updated rather than duplicated.
+ */
+export function icsInvite(
+  e: CalendarEvent & {
+    organizer: { name: string; email: string };
+    attendees: { name?: string | null; email: string }[];
+    sequence: number;
+    method: "REQUEST" | "CANCEL";
+  },
+  uid: string,
+): string {
+  const cn = (s: string) => s.replace(/["\\;:,]/g, " ").trim();
+  return [
+    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//BabulTech CRM//Meetings//EN", `METHOD:${e.method}`, "CALSCALE:GREGORIAN",
+    "BEGIN:VEVENT",
+    `UID:${uid}@babultech-crm`,
+    `SEQUENCE:${e.sequence}`,
+    `DTSTAMP:${stamp(new Date())}`,
+    `DTSTART:${stamp(e.start)}`,
+    `DTEND:${stamp(end(e))}`,
+    fold(`SUMMARY:${icsText(e.title)}`),
+    ...(e.details ? [fold(`DESCRIPTION:${icsText(e.details)}`)] : []),
+    ...(e.location ? [fold(`LOCATION:${icsText(e.location)}`)] : []),
+    fold(`ORGANIZER;CN=${cn(e.organizer.name)}:mailto:${e.organizer.email}`),
+    ...e.attendees.map((a) =>
+      fold(`ATTENDEE;CN=${cn(a.name || a.email)};ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:${a.email}`)),
+    `STATUS:${e.method === "CANCEL" ? "CANCELLED" : "CONFIRMED"}`,
+    "TRANSP:OPAQUE",
+    ...(e.method === "REQUEST"
+      ? ["BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:Reminder", "TRIGGER:-PT15M", "END:VALARM"]
+      : []),
+    "END:VEVENT", "END:VCALENDAR", "",
+  ].join("\r\n");
+}
+
 export function downloadIcs(e: CalendarEvent, uid: string, fileName = "meeting.ics") {
   const url = URL.createObjectURL(new Blob([icsFile(e, uid)], { type: "text/calendar;charset=utf-8" }));
   const a = document.createElement("a");

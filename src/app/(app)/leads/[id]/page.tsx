@@ -1,3 +1,5 @@
+import { BookMeetingButton } from "@/components/book-meeting";
+import { MeetingsPanel } from "@/components/meetings-panel";
 import { TimeSpentSection } from "@/components/time-spent-section";
 import { RecordEmail } from "@/components/record-email";
 import Link from "next/link";
@@ -120,6 +122,7 @@ export default async function LeadDetailPage({
         {can(me, PERMISSIONS.LEAD_WRITE) && lead.email && (
           <Button asChild variant="outline"><Link href={`/email/compose?type=Lead&ids=${lead.id}`}>Email</Link></Button>
         )}
+        {!me.partnerId && <BookMeetingButton entityType="Lead" entityId={id} />}
         <FollowControl entityType="Lead" entityId={id} />
         <CorrectControl type="Lead" id={id} />
         <FavoriteControl entityType="Lead" entityId={id} label={`${lead.firstName ?? ""} ${lead.lastName ?? ""}`.trim()} />
@@ -329,6 +332,7 @@ export default async function LeadDetailPage({
         <NotesSection entityType="Lead" entityId={id} notes={notes} />
         <DocumentsPanel entityType="Lead" entityId={id} documents={documents} />
         <RecordEmail entityType="Lead" entityId={id} />
+        <MeetingsPanel entityType="Lead" entityId={id} />
       </div>
 
       <div className="mt-6">

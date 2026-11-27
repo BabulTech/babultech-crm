@@ -52,7 +52,7 @@ const FLOW: Step[] = [
     needs: PERMISSIONS.LEAD_READ,
     what: "Someone who might buy, before you know whether they will.",
     how: "Leads › New lead. Name and owner are the only required fields.",
-    then: "Qualify it, then convert. Converting creates the account, the contact and the opportunity together, and links all three.",
+    then: "Qualify it, then convert. Converting creates the account, the contact and the opportunity together, and links all three. Book a Meeting (on a prospect, lead or contact) picks a date and time, sets the agenda and attendees, and emails everyone a calendar invitation, you included at your login address. Reschedule or cancel it from the record's Meetings card and calendars update.",
   },
   {
     icon: Building2,

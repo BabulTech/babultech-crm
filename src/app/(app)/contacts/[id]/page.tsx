@@ -1,3 +1,5 @@
+import { BookMeetingButton } from "@/components/book-meeting";
+import { MeetingsPanel } from "@/components/meetings-panel";
 import { RecordEmail } from "@/components/record-email";
 import Link from "next/link";
 import { Timeline } from "@/components/timeline";
@@ -78,6 +80,7 @@ export default async function ContactDetailPage({
         {can(me, PERMISSIONS.ACCOUNT_WRITE) && contact.email && (
           <EmailOptOutButton contactId={contact.id} optedOut={Boolean(contact.emailOptOut)} />
         )}
+        {!me.partnerId && <BookMeetingButton entityType="Contact" entityId={id} />}
         <FollowControl entityType="Contact" entityId={id} />
         <FavoriteControl entityType="Contact" entityId={id} label={`${contact.firstName ?? ""} ${contact.lastName ?? ""}`.trim()} />
 
@@ -197,6 +200,7 @@ export default async function ContactDetailPage({
         <NotesSection entityType="Contact" entityId={id} notes={notes} />
         <DocumentsPanel entityType="Contact" entityId={id} documents={documents} />
         <RecordEmail entityType="Contact" entityId={id} />
+        <MeetingsPanel entityType="Contact" entityId={id} />
       </div>
 
       <div className="mt-6">
