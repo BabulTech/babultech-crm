@@ -123,7 +123,7 @@ export default async function ProspectPage({ params, searchParams }: { params: P
           )}
           <RecordEmail entityType="Prospect" entityId={p.id} />
           {!isPartner && <MeetingsPanel entityType="Prospect" entityId={p.id} />}
-          <ProspectTasks prospectId={p.id} campaignId={campaignId} tasks={outreach.tasks as never} canWrite={canWrite} />
+          <ProspectTasks prospectId={p.id} prospectName={p.businessName} campaignId={campaignId} tasks={outreach.tasks as never} canWrite={canWrite} />
           <TagEditor prospectId={p.id} tags={p.tags ?? []} canWrite={canWrite} />
           {canWrite && <ProspectEditor prospect={p as never} datasets={datasets.map((d) => ({ id: d.id, name: d.name }))} />}
         </div>

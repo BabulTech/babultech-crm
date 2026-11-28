@@ -11,6 +11,7 @@ import {
 } from "@/lib/prospect-outreach";
 import type { ProspectFilters } from "./prospects";
 import type { ActionResult } from "./partners";
+import { syncTaskCalendarAfterStatus } from "./outreach-tasks";
 
 /**
  * Prospecting campaigns and outreach, from ORMS. A campaign holds prospects,
@@ -377,7 +378,7 @@ export async function getProspectOutreach(prospectId: string) {
   const [entries, activities, tasks] = await Promise.all([
     db.from("prospect_campaign_entry").select("id, \"campaignId\", status, \"touchCount\", \"lastContactedAt\", campaign:prospect_campaign ( name, \"defaultChannel\", \"followupDays\", status )").eq("prospectId", prospectId),
     db.from("prospect_activity").select("id, type, channel, content, \"occurredAt\", \"campaignId\", actor:app_user ( fullName ), person:prospect_person ( name, role ), campaign:prospect_campaign ( name )").eq("prospectId", prospectId).order("occurredAt", { ascending: false }).limit(200),
-    db.from("prospect_task").select("id, title, type, \"dueDate\", priority, status, \"campaignId\", \"meetingAt\", \"durationMinutes\", assignee:app_user!prospect_task_assignedTo_fkey ( fullName )").eq("prospectId", prospectId).order("status").order("dueDate").limit(100),
+    db.from("prospect_task").select("id, title, type, \"dueDate\", priority, status, \"campaignId\", \"meetingAt\", \"durationMinutes\", \"dueAt\", notes, \"onCalendar\", reminders:prospect_task_reminder ( \"offsetMinutes\", channel ), assignee:app_user!prospect_task_assignedTo_fkey ( fullName )").eq("prospectId", prospectId).order("status").order("dueDate").limit(100),
   ]);
   return {
     entries: (entries.data ?? []).map((e) => ({ ...e, campaign: one(e.campaign) as { name: string; defaultChannel: string | null; followupDays: number; status: string } | null })),
@@ -387,7 +388,7 @@ export async function getProspectOutreach(prospectId: string) {
       person: one(a.person) as { name: string; role: string | null } | null,
       campaign: (one(a.campaign) as { name?: string } | null)?.name ?? null,
     })),
-    tasks: (tasks.data ?? []).map((t) => ({ ...t, assignee: (one(t.assignee) as { fullName?: string } | null)?.fullName ?? null })),
+    tasks: (tasks.data ?? []).map((t) => ({ ...t, reminders: ((t.reminders ?? []) as { offsetMinutes: number }[]).map((r) => r.offsetMinutes).sort((a, b) => a - b), assignee: (one(t.assignee) as { fullName?: string } | null)?.fullName ?? null })),
   };
 }
 
@@ -400,7 +401,7 @@ export async function listProspectTasks(filters: { tab?: string; mine?: boolean;
   const db = await supabaseServer();
   const today = new Date().toISOString().slice(0, 10);
   let q = db.from("prospect_task")
-    .select("id, title, type, \"dueDate\", priority, status, \"completedAt\", \"prospectId\", \"campaignId\", \"meetingAt\", \"durationMinutes\", prospect:prospect ( \"businessName\" ), campaign:prospect_campaign ( name ), assignee:app_user!prospect_task_assignedTo_fkey ( fullName )", { count: "exact" });
+    .select("id, title, type, \"dueDate\", priority, status, \"completedAt\", \"prospectId\", \"campaignId\", \"meetingAt\", \"durationMinutes\", \"dueAt\", notes, \"onCalendar\", reminders:prospect_task_reminder ( \"offsetMinutes\", channel ), prospect:prospect ( \"businessName\" ), campaign:prospect_campaign ( name ), assignee:app_user!prospect_task_assignedTo_fkey ( fullName )", { count: "exact" });
   if (filters.mine) q = q.eq("assignedTo", me.id);
   if (filters.campaignId) q = q.eq("campaignId", filters.campaignId);
   const tab = filters.tab ?? "today";
@@ -415,6 +416,8 @@ export async function listProspectTasks(filters: { tab?: string; mine?: boolean;
     rows: (data ?? []).map((t) => ({
       id: t.id, title: t.title, type: t.type, dueDate: t.dueDate, priority: t.priority, status: t.status, completedAt: t.completedAt,
       meetingAt: t.meetingAt as string | null, durationMinutes: t.durationMinutes as number | null,
+      dueAt: t.dueAt as string | null, notes: t.notes as string | null, onCalendar: Boolean(t.onCalendar),
+      reminders: ((t.reminders ?? []) as { offsetMinutes: number; channel: string }[]).map((r) => r.offsetMinutes).sort((a, b) => a - b),
       prospectId: t.prospectId, campaignId: t.campaignId,
       prospect: (one(t.prospect) as { businessName?: string } | null)?.businessName ?? null,
       campaign: (one(t.campaign) as { name?: string } | null)?.name ?? null,
@@ -471,5 +474,6 @@ export async function setProspectTaskDone(taskId: string, done: boolean): Promis
     ? { status: "done", completedAt: new Date().toISOString(), completedById: auth.user.id }
     : { status: "open", completedAt: null, completedById: null }).eq("id", taskId);
   if (error) return { ok: false, error: error.message };
+  await syncTaskCalendarAfterStatus(taskId, done).catch((e) => console.error("Task calendar update failed", e));
   return { ok: true, data: undefined };
 }

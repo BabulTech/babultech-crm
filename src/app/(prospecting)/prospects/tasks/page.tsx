@@ -3,6 +3,7 @@ import { PageHeader, Card, Button, Forbidden } from "@/components/ui";
 import { formatNumber } from "@/lib/utils";
 import { countProspectTasks, listProspectTasks } from "@/server/prospect-campaigns";
 import { TaskList } from "./task-list";
+import { OutreachTaskButton } from "@/components/outreach-task-dialog";
 
 type Params = { tab?: string; who?: string; page?: string };
 
@@ -33,6 +34,7 @@ export default async function ProspectTasksPage({ searchParams }: { searchParams
   return (
     <>
       <PageHeader title="Outreach tasks" description="Follow-ups and call-backs from prospect outreach. Quick log creates most of them for you." backTo="/prospects" backLabel="Prospects">
+        {can(me, PERMISSIONS.PROSPECT_WRITE) && <OutreachTaskButton label="New task" size="default" variant="default" />}
         <Button asChild variant={mine ? "default" : "outline"}><a href={link({ who: null, page: null })}>Mine</a></Button>
         <Button asChild variant={mine ? "outline" : "default"}><a href={link({ who: "all", page: null })}>Everyone&apos;s</a></Button>
       </PageHeader>

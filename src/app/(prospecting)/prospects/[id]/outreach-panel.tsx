@@ -5,17 +5,19 @@ import { useRouter } from "next/navigation";
 import { Alert, Badge, Button, Card, CardContent, CardHeader, CardTitle, Field, Input, Select, Textarea } from "@/components/ui";
 import { formatDate, formatDateTime } from "@/lib/utils";
 import { AddToCalendar } from "@/components/add-to-calendar";
+import { OutreachTaskButton } from "@/components/outreach-task-dialog";
+import { TaskWhen } from "@/components/task-when";
 import {
   ACTIVITY_LABELS, CAMPAIGN_STATUSES, CAMPAIGN_STATUS_LABELS, CHANNELS, CHANNEL_LABELS, QUICK_LOG_ACTIONS, TASK_TYPE_LABELS,
   channelAllows, type CampaignStatus, type Channel, type QuickLogAction,
 } from "@/lib/prospect-outreach";
 import {
-  addProspectNote, addProspectsToCampaign, createProspectTask, quickLogProspect, setCampaignStatus, setProspectTaskDone, type QuickLogResult,
+  addProspectNote, addProspectsToCampaign, quickLogProspect, setCampaignStatus, setProspectTaskDone, type QuickLogResult,
 } from "@/server/prospect-campaigns";
 
 interface Entry { campaignId: string; status: string; touchCount: number; lastContactedAt: string | null; campaign: { name: string; defaultChannel: string | null; status: string } | null }
 interface Activity { id: string; type: string; channel: string | null; content: string | null; occurredAt: string; actor: string | null; person: { name: string; role: string | null } | null; campaign: string | null }
-interface Task { id: string; title: string; type: string; dueDate: string; priority: string; status: string; assignee: string | null; meetingAt?: string | null; durationMinutes?: number | null }
+interface Task { id: string; title: string; type: string; dueDate: string; priority: string; status: string; assignee: string | null; meetingAt?: string | null; durationMinutes?: number | null; dueAt?: string | null; notes?: string | null; onCalendar?: boolean; reminders?: number[] }
 
 /** Fetches the page's data again in place: no reload, nothing flashes. */
 function useReload() {
@@ -238,42 +240,19 @@ export function OutreachHistory({ prospectId, campaignId, activities, canWrite }
 }
 
 /** The prospect's tasks: tick one off, or add another. */
-export function ProspectTasks({ prospectId, campaignId, tasks, canWrite }: { prospectId: string; campaignId: string | null; tasks: Task[]; canWrite: boolean }) {
+export function ProspectTasks({ prospectId, prospectName, campaignId, tasks, canWrite }: { prospectId: string; prospectName?: string; campaignId: string | null; tasks: Task[]; canWrite: boolean }) {
   const reload = useReload();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
   const today = new Date().toISOString().slice(0, 10);
   return (
     <Card>
       <CardHeader className="flex-row items-center justify-between space-y-0">
         <CardTitle>Tasks</CardTitle>
-        {canWrite && !adding && <Button size="sm" variant="outline" onClick={() => setAdding(true)}>Add task</Button>}
+        {canWrite && <OutreachTaskButton prospectId={prospectId} prospectName={prospectName} campaignId={campaignId} />}
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
         {error && <Alert tone="danger">{error}</Alert>}
-        {adding && (
-          <form className="space-y-2 rounded-md border border-dashed p-3" onSubmit={(e) => {
-            e.preventDefault();
-            const f = new FormData(e.currentTarget);
-            start(async () => {
-              const r = await createProspectTask({ title: String(f.get("title") ?? ""), type: String(f.get("type")) as never, dueDate: String(f.get("dueDate") ?? ""), priority: String(f.get("priority")) as never, prospectId, campaignId });
-              if (r.ok) reload(); else setError(r.error);
-            });
-          }}>
-            <Field label="Task" required><Input name="title" required maxLength={300} placeholder="Call back after 3pm" /></Field>
-            <div className="grid grid-cols-3 gap-2">
-              <Field label="Due" required><Input name="dueDate" type="date" required defaultValue={today} /></Field>
-              <Field label="Kind">
-                <Select name="type" defaultValue="call_lead">{Object.entries(TASK_TYPE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select>
-              </Field>
-              <Field label="Priority">
-                <Select name="priority" defaultValue="medium"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></Select>
-              </Field>
-            </div>
-            <div className="flex gap-2"><Button type="submit" size="sm" disabled={pending}>Save</Button><Button type="button" size="sm" variant="outline" onClick={() => setAdding(false)}>Cancel</Button></div>
-          </form>
-        )}
         {tasks.length === 0 ? <p className="text-muted-foreground">No tasks.</p> : tasks.map((t) => (
           <label key={t.id} className="flex items-start gap-2">
             <input type="checkbox" className="mt-1" checked={t.status === "done"} disabled={!canWrite || pending}
@@ -281,17 +260,34 @@ export function ProspectTasks({ prospectId, campaignId, tasks, canWrite }: { pro
             <span className={t.status === "done" ? "text-muted-foreground line-through" : ""}>
               {t.title}
               <span className={`block text-xs ${t.status === "open" && t.dueDate < today ? "text-destructive" : "text-muted-foreground"}`}>
-                {t.meetingAt ? `Meeting ${formatDateTime(t.meetingAt)}, ${t.durationMinutes ?? 30} min` : `${TASK_TYPE_LABELS[t.type] ?? t.type} · due ${formatDate(t.dueDate)}`}{t.assignee ? ` · ${t.assignee}` : ""}
+                {t.meetingAt ? `Meeting ${formatDateTime(t.meetingAt)}, ${t.durationMinutes ?? 30} min` : <>{TASK_TYPE_LABELS[t.type] ?? t.type} · due <TaskWhen dueDate={t.dueDate} dueAt={t.dueAt} /></>}{t.assignee ? ` · ${t.assignee}` : ""}
+                {t.status === "open" && <TaskBadges reminders={t.reminders} onCalendar={t.onCalendar} />}
               </span>
+              {t.notes && <span className="mt-0.5 block whitespace-pre-wrap text-xs text-muted-foreground">{t.notes}</span>}
               {t.meetingAt && t.status === "open" && (
                 <span className="mt-1 block">
                   <AddToCalendar uid={t.id} event={{ title: t.title, start: t.meetingAt, minutes: t.durationMinutes ?? 30, }} crmPath={`/prospects/${prospectId}`} />
                 </span>
               )}
             </span>
+            {canWrite && t.status === "open" && !t.meetingAt && <span className="ml-auto"><OutreachTaskButton taskId={t.id} prospectId={prospectId} prospectName={prospectName} campaignId={campaignId} label="" variant="ghost" /></span>}
           </label>
         ))}
       </CardContent>
     </Card>
   );
+}
+
+/** The bell and calendar markers on an open task. */
+function TaskBadges({ reminders, onCalendar }: { reminders?: number[]; onCalendar?: boolean }) {
+  if (!reminders?.length && !onCalendar) return null;
+  return (
+    <span className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+      {reminders?.length ? <span title="Reminders">🔔 {reminders.map((m) => (m === 0 ? "at due" : offsetShort(m))).join(", ")}</span> : null}
+      {onCalendar && <span title="On the calendar">📅 on calendar</span>}
+    </span>
+  );
+}
+function offsetShort(m: number) {
+  return m % 1440 === 0 ? `${m / 1440}d` : m % 60 === 0 ? `${m / 60}h` : `${m}m`;
 }

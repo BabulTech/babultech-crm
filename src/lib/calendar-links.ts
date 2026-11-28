@@ -62,18 +62,23 @@ export function icsInvite(
     attendees: { name?: string | null; email: string }[];
     sequence: number;
     method: "REQUEST" | "CANCEL";
+    /** A whole day, "2026-11-30", instead of start and minutes. */
+    allDayDate?: string | null;
   },
   uid: string,
 ): string {
   const cn = (s: string) => s.replace(/["\\;:,]/g, " ").trim();
+  const day = e.allDayDate?.replace(/-/g, "");
+  const nextDay = e.allDayDate
+    ? new Date(Date.parse(`${e.allDayDate}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10).replace(/-/g, "")
+    : null;
   return [
     "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//BabulTech CRM//Meetings//EN", `METHOD:${e.method}`, "CALSCALE:GREGORIAN",
     "BEGIN:VEVENT",
     `UID:${uid}@babultech-crm`,
     `SEQUENCE:${e.sequence}`,
     `DTSTAMP:${stamp(new Date())}`,
-    `DTSTART:${stamp(e.start)}`,
-    `DTEND:${stamp(end(e))}`,
+    ...(day ? [`DTSTART;VALUE=DATE:${day}`, `DTEND;VALUE=DATE:${nextDay}`] : [`DTSTART:${stamp(e.start)}`, `DTEND:${stamp(end(e))}`]),
     fold(`SUMMARY:${icsText(e.title)}`),
     ...(e.details ? [fold(`DESCRIPTION:${icsText(e.details)}`)] : []),
     ...(e.location ? [fold(`LOCATION:${icsText(e.location)}`)] : []),
