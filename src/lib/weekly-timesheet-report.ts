@@ -6,7 +6,7 @@ import { renderDocumentEmail, brandingFromSettings, emailSettingsFromRow, EMAIL_
 import { lastWeek } from "./weekly-summary";
 
 /**
- * The Monday timesheet report: last week's committed and logged hours, status
+ * The Tuesday timesheet report, with the status at the moment it is sent: last week's committed and logged hours, status
  * and approver's notes for everyone who keeps a timesheet (every active
  * employee except Super Admins), emailed to every active internal user and
  * CRM Admin, but not to Super Admins. Partners and customer-portal users never
@@ -90,12 +90,15 @@ export async function buildTimesheetReport() {
   const { data: company } = await db.from("company_setting").select("\"publicAppUrl\"").maybeSingle();
   const base = String(company?.publicAppUrl || process.env.NEXT_PUBLIC_APP_URL || "").replace(/\/$/, "");
 
+  const asOf = `Status as of ${new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Asia/Karachi" }).format(new Date())} (Pakistan time)`;
   const p = "margin:0 0 6px;font-size:15px;line-height:1.6;color:#101828;";
   const bodyHtml =
     `<p style="${p}">Here are the timesheets for the week of <strong>${day(from)} to ${day(to)}</strong>.</p>` +
     `<p style="${p}"><strong>${submitted} of ${rows.length}</strong> submitted &nbsp;&middot;&nbsp; <strong style="color:${short ? "#B42318" : "#067647"};">${short}</strong> short of their committed hours</p>` +
+    `<p style="margin:0 0 6px;font-size:13px;color:#475467;">${asOf}</p>` +
     (rows.length ? table : `<p style="${p}">No one keeps a timesheet yet.</p>`);
   const plain =
+    asOf + ". " +
     `Timesheets for ${day(from)} to ${day(to)}: ${submitted} of ${rows.length} submitted, ${short} short of their committed hours.\n\n` +
     rows.map((r) => `${r.name}: ${hrs(r.logged)} of ${hrs(r.committed)} h${r.short ? ` (${hrs(r.committed - r.logged)} h short)` : ""}, ${r.status}${r.remarks ? `, "${r.remarks}"` : ""}`).join("\n") +
     (rows.length ? `\nTotal: ${hrs(totalL)} of ${hrs(totalC)} h` : "");

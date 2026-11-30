@@ -58,7 +58,7 @@ const weeklySummary: JobHandler = async () => {
   return { processed: r.sent + r.failed, done: true, result: { sent: r.sent, failed: r.failed }, errors: r.errors };
 };
 
-/** The Monday timesheet report to every employee, in one go. */
+/** The Tuesday timesheet report to every employee, in one go. */
 const weeklyTimesheetReport: JobHandler = async () => {
   const r = await sendTimesheetReport();
   return { processed: r.sent + r.failed, done: true, result: { sent: r.sent, failed: r.failed }, errors: r.errors };
