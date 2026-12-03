@@ -532,6 +532,17 @@ export async function importProspectBatch(input: z.input<typeof importSchema>): 
 }
 
 /** The next active prospect by name after this one, going round to the first. */
+/** The active prospect before this one, A–Z, wrapping to the last. */
+export async function prevProspectBefore(businessName: string, id: string): Promise<string | null> {
+  await requireUser();
+  const db = await supabaseServer();
+  const query = () => db.from("prospect").select("id").eq("status", "ACTIVE").is("deletedAt", null).neq("id", id).order("businessName", { ascending: false }).limit(1);
+  const { data } = await query().lt("businessName", businessName);
+  if (data?.[0]) return String(data[0].id);
+  const { data: last } = await query();
+  return last?.[0] ? String(last[0].id) : null;
+}
+
 export async function nextProspectAfter(businessName: string, id: string): Promise<string | null> {
   await requireUser();
   const db = await supabaseServer();

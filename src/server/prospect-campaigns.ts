@@ -157,23 +157,32 @@ export interface CampaignEntryRow {
   status: CampaignStatus; touchCount: number; lastContactedAt: string | null; assignedTo: string | null;
 }
 
-export async function listCampaignEntries(campaignId: string, filters: { status?: string; search?: string; assigned?: string }, page = 0): Promise<{ rows: CampaignEntryRow[]; total: number }> {
+export async function listCampaignEntries(campaignId: string, filters: { status?: string; search?: string }, page = 0): Promise<{ rows: CampaignEntryRow[]; total: number }> {
   await requireRead();
   const db = await supabaseServer();
-  let q = db.from("prospect_campaign_entry")
-    .select("id, \"prospectId\", status, \"touchCount\", \"lastContactedAt\", assignee:app_user!prospect_campaign_entry_assignedUserId_fkey ( fullName ), prospect:prospect!inner ( \"businessName\", region, \"icpTier\", phones:prospect_phone ( phone, \"isPrimary\" ) )", { count: "exact" })
-    .eq("campaignId", campaignId);
-  if (filters.status) q = q.eq("status", filters.status);
-  if (filters.assigned) q = q.eq("assignedUserId", filters.assigned);
-  if (filters.search?.trim()) q = q.ilike("prospect.businessName", `%${filters.search.trim().replace(/[%_,()]/g, "")}%`);
-  const { data, error, count } = await q
-    .order("lastContactedAt", { ascending: true, nullsFirst: true })
-    .order("createdAt", { ascending: true })
-    .range(page * ENTRY_PAGE, page * ENTRY_PAGE + ENTRY_PAGE - 1);
-  if (error) throw new Error(`Could not load the campaign's prospects: ${error.message}`);
+  const select = "id, \"prospectId\", status, \"touchCount\", \"lastContactedAt\", assignee:app_user!prospect_campaign_entry_assignedUserId_fkey ( fullName ), prospect:prospect!inner ( \"businessName\", region, \"icpTier\", phones:prospect_phone ( phone, \"isPrimary\" ) )";
+  let data: Record<string, unknown>[] | null;
+  let total: number;
+  {
+    // Every field, A–Z by business name (prospect_campaign_search), then the details.
+    const { data: hits, error } = await db.rpc("prospect_campaign_search", {
+      p_campaign: campaignId, p_status: filters.status || null, p_search: filters.search?.trim() || null,
+      p_offset: page * ENTRY_PAGE, p_limit: ENTRY_PAGE,
+    });
+    if (error) throw new Error(`Could not load the campaign's prospects: ${error.message}`);
+    const ids = ((hits ?? []) as { entry_id: string; total: number }[]).map((h) => h.entry_id);
+    total = Number((hits as { total: number }[] | null)?.[0]?.total ?? 0);
+    if (!ids.length) data = [];
+    else {
+      const r = await db.from("prospect_campaign_entry").select(select).in("id", ids);
+      if (r.error) throw new Error(`Could not load the campaign's prospects: ${r.error.message}`);
+      const byId = new Map((r.data ?? []).map((e) => [String(e.id), e]));
+      data = ids.map((i) => byId.get(i)).filter(Boolean) as Record<string, unknown>[];
+    }
+  }
   return {
-    total: count ?? 0,
-    rows: (data ?? []).map((e) => {
+    total,
+    rows: (data ?? []).map((e: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
       const p = one(e.prospect) as { businessName: string; region: string | null; icpTier: string | null; phones: { phone: string; isPrimary: boolean }[] } | null;
       return {
         id: e.id, prospectId: e.prospectId, businessName: p?.businessName ?? "", region: p?.region ?? null, icpTier: p?.icpTier ?? null,
@@ -183,6 +192,18 @@ export async function listCampaignEntries(campaignId: string, filters: { status?
       };
     }),
   };
+}
+
+/**
+ * Where a prospect sits in a campaign list (status and search as the list had
+ * them, A–Z), with the prospects before and after it.
+ */
+export async function getCampaignNeighbors(campaignId: string, status: string | null, search: string | null, prospectId: string): Promise<{ position: number | null; total: number; prev: string | null; next: string | null }> {
+  await requireRead();
+  const db = await supabaseServer();
+  const { data } = await db.rpc("prospect_campaign_neighbors", { p_campaign: campaignId, p_status: status || null, p_search: search?.trim() || null, p_prospect: prospectId });
+  const d = (data ?? {}) as { position?: number | null; total?: number; prev?: string | null; next?: string | null };
+  return { position: d.position ?? null, total: Number(d.total ?? 0), prev: d.prev ?? null, next: d.next ?? null };
 }
 
 export async function addProspectsToCampaign(campaignId: string, prospectIds: string[]): Promise<ActionResult<{ added: number }>> {

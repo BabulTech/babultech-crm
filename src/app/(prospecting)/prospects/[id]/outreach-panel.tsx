@@ -26,13 +26,14 @@ function useReload() {
 }
 
 /** Working a prospect in a campaign: status, Quick log, and what happens next. */
-export function OutreachPanel({ prospectId, entries, campaignId, people, campaigns, nextProspect, canWrite }: {
+export function OutreachPanel({ prospectId, entries, campaignId, people, campaigns, nextHref, canWrite }: {
   prospectId: string;
   entries: Entry[];
   campaignId: string | null;
   people: { id: string; name: string; role: string | null; isPrimary: boolean }[];
   campaigns: { id: string; name: string }[];
-  nextProspect: { id: string; name: string } | null;
+  /** The same Next as the page header: within the list this was opened from. */
+  nextHref: string | null;
   canWrite: boolean;
 }) {
   const reload = useReload();
@@ -151,7 +152,7 @@ export function OutreachPanel({ prospectId, entries, campaignId, people, campaig
                   if (r.ok) { setResult(null); reload(); } else setError(r.error);
                 })}>Move to {CAMPAIGN_STATUS_LABELS[result.suggestion]}</Button>
               )}
-              {nextProspect && <Button size="sm" variant="outline" asChild><a href={`/prospects/${nextProspect.id}?campaign=${entry.campaignId}`}>Next: {nextProspect.name}</a></Button>}
+              {nextHref && <Button size="sm" variant="outline" asChild><a href={nextHref}>Next prospect ▶</a></Button>}
               <Button size="sm" variant="ghost" onClick={() => { setResult(null); reload(); }}>Done</Button>
             </div>
           </Alert>

@@ -1,10 +1,11 @@
 import { notFound } from "next/navigation";
 import { requireUser, can, PERMISSIONS } from "@/lib/authz";
-import { PageHeader, Card, CardContent, CardHeader, CardTitle, StatTile, Input, Select, Button, Forbidden, Badge } from "@/components/ui";
+import { PageHeader, Card, CardContent, CardHeader, CardTitle, StatTile, Button, Forbidden, Badge } from "@/components/ui";
 import { formatNumber, formatDate, humanize } from "@/lib/utils";
 import { CAMPAIGN_STATUSES, CAMPAIGN_STATUS_LABELS, CHANNEL_LABELS, type Channel } from "@/lib/prospect-outreach";
 import { getProspectCampaign, listCampaignEntries, listMarketingCampaignOptions, listProspectWorkers } from "@/server/prospect-campaigns";
-import { CampaignSettings, CampaignTeam, EntriesTable } from "./campaign-panels";
+import { CampaignSettings, CampaignTeam } from "./campaign-panels";
+import { LiveEntries } from "./live-entries";
 
 type Params = { status?: string; search?: string; page?: string };
 
@@ -48,15 +49,15 @@ export default async function ProspectCampaignPage({ params, searchParams }: { p
       >
         <Badge tone={campaign.status === "ACTIVE" ? "success" : "neutral"}>{humanize(campaign.status)}</Badge>
         {canWrite && firstNew && (
-          <Button asChild><a href={`/prospects/${firstNew.prospectId}?campaign=${id}`}>Start calling: {firstNew.businessName}</a></Button>
+          <Button asChild><a href={`/prospects/${firstNew.prospectId}?campaign=${id}&status=new`}>Start calling: {firstNew.businessName}</a></Button>
         )}
         {canWrite && <Button asChild variant="outline"><a href={`/prospects?addTo=${id}`}>Add prospects</a></Button>}
       </PageHeader>
 
       <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9">
-        <a href={link({ status: null, page: null })}><StatTile label="All" value={formatNumber(campaign.stats.total, 0)} tone={!q.status ? "info" : "neutral"} /></a>
+        <a href={link({ status: null, search: null, page: null })}><StatTile label="All" value={formatNumber(campaign.stats.total, 0)} tone={!q.status ? "info" : "neutral"} /></a>
         {CAMPAIGN_STATUSES.map((s) => (
-          <a key={s} href={link({ status: s, page: null })}>
+          <a key={s} href={link({ status: s, search: null, page: null })}>
             <StatTile label={CAMPAIGN_STATUS_LABELS[s]} value={formatNumber(by[s] ?? 0, 0)} tone={q.status === s ? "info" : "neutral"} />
           </a>
         ))}
@@ -64,22 +65,7 @@ export default async function ProspectCampaignPage({ params, searchParams }: { p
 
       <div className="mt-6 grid gap-6 xl:grid-cols-3">
         <Card className="xl:col-span-2">
-          <form className="flex flex-wrap items-end gap-3 border-b p-4">
-            <div className="min-w-[220px] flex-1"><Input name="search" placeholder="Search business…" defaultValue={q.search} /></div>
-            <Select name="status" defaultValue={q.status ?? ""} className="w-56" aria-label="Status">
-              <option value="">All statuses</option>
-              {CAMPAIGN_STATUSES.map((s) => <option key={s} value={s}>{CAMPAIGN_STATUS_LABELS[s]}</option>)}
-            </Select>
-            <Button type="submit" variant="secondary">Filter</Button>
-          </form>
-          <EntriesTable campaignId={id} rows={entries.rows} canWrite={canWrite} />
-          <div className="flex items-center justify-between border-t p-4 text-sm text-muted-foreground">
-            <span>{entries.total ? `${formatNumber(page * 50 + 1, 0)}–${formatNumber(Math.min(entries.total, (page + 1) * 50), 0)} of ${formatNumber(entries.total, 0)}` : "No prospects here."}</span>
-            <span className="flex gap-2">
-              {page > 0 && <Button asChild variant="outline" size="sm"><a href={link({ page: String(page - 1) })}>Previous</a></Button>}
-              {(page + 1) * 50 < entries.total && <Button asChild variant="outline" size="sm"><a href={link({ page: String(page + 1) })}>Next</a></Button>}
-            </span>
-          </div>
+          <LiveEntries key={`${q.status ?? ""}`} campaignId={id} initial={entries} status={q.status ?? ""} search={q.search ?? ""} page={page} canWrite={canWrite} />
         </Card>
 
         <div className="space-y-6">

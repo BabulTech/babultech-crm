@@ -10,7 +10,7 @@ import { removeCampaignEntry, setCampaignStatus, setProspectCampaignMember, type
 import { CampaignForm, type CampaignValues, type MarketingCampaignOption } from "../campaign-form";
 
 /** The campaign's prospects, with their status changeable in place. */
-export function EntriesTable({ campaignId, rows, canWrite }: { campaignId: string; rows: CampaignEntryRow[]; canWrite: boolean }) {
+export function EntriesTable({ campaignId, rows, canWrite, listQuery }: { campaignId: string; rows: CampaignEntryRow[]; canWrite: boolean; /** campaign, status and search, for Previous / Next on the prospect page. */ listQuery?: string }) {
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const run = (action: () => Promise<{ ok: boolean; error?: string }>) => start(async () => {
@@ -39,7 +39,7 @@ export function EntriesTable({ campaignId, rows, canWrite }: { campaignId: strin
           {rows.map((e) => (
             <TR key={e.id}>
               <TD>
-                <Link href={`/prospects/${e.prospectId}?campaign=${campaignId}`} className="font-medium hover:underline">{e.businessName}</Link>
+                <Link href={`/prospects/${e.prospectId}?${listQuery || `campaign=${campaignId}`}`} className="font-medium hover:underline">{e.businessName}</Link>
                 <p className="text-xs text-muted-foreground">{[e.icpTier, e.region, e.assignedTo && `Assigned: ${e.assignedTo}`].filter(Boolean).join(" · ")}</p>
               </TD>
               <TD className="whitespace-nowrap text-sm">

@@ -9,19 +9,20 @@ import { requireUser, can, PERMISSIONS } from "@/lib/authz";
 import { Button, PageHeader, Card, CardContent, CardHeader, CardTitle, DetailRow, Badge, Forbidden, Alert } from "@/components/ui";
 import { formatDateTime } from "@/lib/utils";
 import { PROSPECT_STATUS_LABELS } from "@/lib/prospects";
-import { getProspect, listDatasets, nextProspectAfter } from "@/server/prospects";
+import { getProspect, listDatasets, nextProspectAfter, prevProspectBefore } from "@/server/prospects";
+import { CAMPAIGN_STATUS_LABELS, type CampaignStatus } from "@/lib/prospect-outreach";
 import { ContactPoints, PeoplePanel, ProspectEditor, TagEditor } from "./prospect-panels";
 import { OutreachHistory, OutreachPanel, ProspectTasks } from "./outreach-panel";
 import { QualifyButton } from "./qualify-button";
-import { getProspectOutreach, listCampaignEntries, listProspectCampaigns, listProspectWorkers } from "@/server/prospect-campaigns";
+import { getCampaignNeighbors, getProspectOutreach, listProspectCampaigns, listProspectWorkers } from "@/server/prospect-campaigns";
 
-export default async function ProspectPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ campaign?: string }> }) {
+export default async function ProspectPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ campaign?: string; status?: string; search?: string }> }) {
   const me = await requireUser();
   if (!can(me, PERMISSIONS.PROSPECT_READ) && !can(me, PERMISSIONS.PROSPECT_WRITE)) return <Forbidden what="prospects" />;
   const canWrite = can(me, PERMISSIONS.PROSPECT_WRITE);
   const isPartner = Boolean(me.partnerId);
   const { id } = await params;
-  const { campaign: wanted } = await searchParams;
+  const { campaign: wanted, status: listStatus, search: listSearch } = await searchParams;
   const [p, datasets, outreach, campaigns] = await Promise.all([
     getProspect(id),
     canWrite ? listDatasets() : Promise.resolve([]),
@@ -31,12 +32,20 @@ export default async function ProspectPage({ params, searchParams }: { params: P
   if (!p) notFound();
   // The campaign being worked: the one in the address, else its only one.
   const campaignId = outreach.entries.find((e) => e.campaignId === wanted)?.campaignId ?? outreach.entries[0]?.campaignId ?? null;
-  // The next prospect still at New in that campaign, for "Next".
-  const queue = campaignId ? await listCampaignEntries(campaignId, { status: "new" }, 0) : { rows: [] };
-  const next = queue.rows.find((r) => r.prospectId !== id);
-  // Next Prospect: the next one to work in the campaign, else the next active prospect by name.
-  const after = next ? null : await nextProspectAfter(p?.businessName ?? "", id);
-  const nextHref = next ? `/prospects/${next.prospectId}?campaign=${campaignId}` : after ? `/prospects/${after}` : null;
+  // Previous / Next: through the campaign list this was opened from (same
+  // status and search, A–Z); opened from anywhere else, all active prospects A–Z.
+  const fromList = Boolean(wanted && campaignId === wanted);
+  const listQuery = new URLSearchParams(Object.entries({ campaign: campaignId ?? "", status: listStatus ?? "", search: listSearch ?? "" }).filter(([, v]) => v)).toString();
+  const nav = fromList
+    ? await getCampaignNeighbors(campaignId!, listStatus ?? null, listSearch ?? null, id)
+    : { position: null, total: 0, ...Object.fromEntries(await Promise.all([
+        prevProspectBefore(p.businessName ?? "", id).then((v) => ["prev", v]),
+        nextProspectAfter(p.businessName ?? "", id).then((v) => ["next", v]),
+      ])) } as { position: number | null; total: number; prev: string | null; next: string | null };
+  const hrefFor = (pid: string | null) => (pid ? `/prospects/${pid}${fromList ? `?${listQuery}` : ""}` : null);
+  const prevHref = hrefFor(nav.prev);
+  const nextHref = hrefFor(nav.next);
+  const listLabel = listStatus ? CAMPAIGN_STATUS_LABELS[listStatus as CampaignStatus] ?? listStatus : "All";
   const canQualify = can(me, PERMISSIONS.PROSPECT_QUALIFY) && p.status === "ACTIVE";
   // A partner's prospect becomes their own lead, so they choose no sales owner.
   const owners = canQualify && !isPartner ? await listProspectWorkers() : [];
@@ -52,7 +61,14 @@ export default async function ProspectPage({ params, searchParams }: { params: P
         title={p.businessName}
         description={[p.industry, p.dataset?.name].filter(Boolean).join(" · ") || undefined}
       >
-        {nextHref && <Button asChild><Link href={nextHref} prefetch>Next Prospect</Link></Button>}
+        {fromList && (
+          <Link href={`/prospects/campaigns/${campaignId}?${new URLSearchParams(Object.entries({ status: listStatus ?? "", search: listSearch ?? "" }).filter(([, v]) => v)).toString()}`}
+            className="self-center text-sm text-muted-foreground hover:text-foreground hover:underline">
+            {nav.position ? `${nav.position} of ${nav.total}` : `${nav.total} in list`} · {listLabel}{listSearch ? ` · “${listSearch}”` : ""}
+          </Link>
+        )}
+        {prevHref && <Button asChild variant="outline"><Link href={prevHref} prefetch>◀ Previous Prospect</Link></Button>}
+        {nextHref && <Button asChild><Link href={nextHref} prefetch>Next Prospect ▶</Link></Button>}
         {!isPartner && <BookMeetingButton entityType="Prospect" entityId={p.id} />}
         {!isPartner && <FavoriteControl entityType="Prospect" entityId={p.id} label={p.businessName} />}
         <Badge tone={p.status === "QUALIFIED" ? "success" : p.status === "ARCHIVED" ? "neutral" : "info"}>{PROSPECT_STATUS_LABELS[p.status] ?? p.status}</Badge>
@@ -74,7 +90,7 @@ export default async function ProspectPage({ params, searchParams }: { params: P
             campaignId={campaignId}
             people={(p.people as unknown as { id: string; name: string; role: string | null; isPrimary: boolean }[])}
             campaigns={campaigns.filter((c) => c.status !== "COMPLETED").map((c) => ({ id: c.id, name: c.name }))}
-            nextProspect={next ? { id: next.prospectId, name: next.businessName } : null}
+            nextHref={nextHref}
             canWrite={canWrite}
           />
           <ContactPoints prospectId={p.id} phones={p.phones} emails={p.emails} canWrite={canWrite} />
