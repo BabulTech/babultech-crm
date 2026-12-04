@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { CalendarPlus, ChevronLeft, ChevronRight, X, Video, Phone, MapPin, Clock, Users, Search } from "lucide-react";
 import { Alert, Badge, Button, Field, Input, Select, Textarea } from "@/components/ui";
 import { FormDialog } from "@/components/form-dialog";
@@ -15,9 +15,12 @@ import {
 // Time helpers: wall-clock times in a chosen zone, sent to the server as UTC.
 // ---------------------------------------------------------------------------
 
-const SLOT_START = 8 * 60; // 8 am
-const SLOT_END = 20 * 60; // 8 pm, last slot starts 7:30 pm
+// Any time of day: the meeting may be with someone on the other side of the world.
+const SLOT_START = 0;
+const SLOT_END = 24 * 60; // last slot starts 11:30 pm
 const SLOT_STEP = 30;
+const TIME_STEP = 15; // Set times: start and end in 15-minute steps
+const MAX_MINUTES = 600; // the longest meeting the server accepts
 const DURATIONS = [15, 30, 45, 60, 90];
 
 /** Minutes the zone is ahead of UTC at that instant. */
@@ -42,14 +45,111 @@ function todayKey(timeZone: string) {
 }
 
 const keyOf = (y: number, m: number, d: number) => `${y}-${String(m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+/** "9:30 am"; past midnight it says so: "12:30 am (next day)". */
 const slotLabel = (min: number) => {
-  const h = Math.floor(min / 60), mm = min % 60;
-  return `${((h + 11) % 12) + 1}:${String(mm).padStart(2, "0")} ${h < 12 ? "am" : "pm"}`;
+  const day = Math.floor(min / 1440), t = min % 1440;
+  const h = Math.floor(t / 60), mm = t % 60;
+  return `${((h + 11) % 12) + 1}:${String(mm).padStart(2, "0")} ${h < 12 ? "am" : "pm"}${day ? " (next day)" : ""}`;
 };
+const lengthLabel = (m: number) => [Math.floor(m / 60) && `${Math.floor(m / 60)} h`, m % 60 && `${m % 60} min`].filter(Boolean).join(" ");
 
-function zoneList(current: string): string[] {
-  const all = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.("timeZone") ?? [];
-  return Array.from(new Set([current, "Asia/Karachi", "Asia/Dubai", "Europe/London", "America/New_York", ...all]));
+/** The zones offered: Pakistan, India, the Middle East, Canada, the US and Europe. */
+const ZONE_GROUPS: [string, [string, string][]][] = [
+  ["Pakistan", [["Asia/Karachi", "Karachi"]]],
+  ["India", [["Asia/Kolkata", "India (Kolkata)"]]],
+  ["Middle East", [
+    ["Asia/Dubai", "Dubai"], ["Asia/Riyadh", "Riyadh"], ["Asia/Qatar", "Qatar"], ["Asia/Kuwait", "Kuwait"], ["Asia/Bahrain", "Bahrain"],
+    ["Asia/Muscat", "Muscat"], ["Asia/Amman", "Amman"], ["Asia/Beirut", "Beirut"], ["Asia/Jerusalem", "Jerusalem"], ["Europe/Istanbul", "Istanbul"],
+  ]],
+  ["Canada", [
+    ["America/St_Johns", "St John's (Newfoundland)"], ["America/Halifax", "Halifax (Atlantic)"], ["America/Toronto", "Toronto (Eastern)"],
+    ["America/Winnipeg", "Winnipeg (Central)"], ["America/Regina", "Regina (Saskatchewan)"], ["America/Edmonton", "Edmonton (Mountain)"],
+    ["America/Vancouver", "Vancouver (Pacific)"],
+  ]],
+  ["United States", [
+    ["America/New_York", "New York (Eastern)"], ["America/Chicago", "Chicago (Central)"], ["America/Denver", "Denver (Mountain)"],
+    ["America/Phoenix", "Phoenix (Arizona)"], ["America/Los_Angeles", "Los Angeles (Pacific)"], ["America/Anchorage", "Anchorage (Alaska)"],
+    ["Pacific/Honolulu", "Honolulu (Hawaii)"],
+  ]],
+  ["Europe", [
+    ["Europe/London", "London"], ["Europe/Dublin", "Dublin"], ["Europe/Lisbon", "Lisbon"], ["Europe/Paris", "Paris"], ["Europe/Berlin", "Berlin"],
+    ["Europe/Amsterdam", "Amsterdam"], ["Europe/Madrid", "Madrid"], ["Europe/Rome", "Rome"], ["Europe/Brussels", "Brussels"],
+    ["Europe/Stockholm", "Stockholm"], ["Europe/Warsaw", "Warsaw"], ["Europe/Athens", "Athens"], ["Europe/Helsinki", "Helsinki"],
+    ["Europe/Bucharest", "Bucharest"],
+  ]],
+];
+
+function gmt(zone: string) {
+  const m = offsetMinutes(new Date(), zone);
+  const a = Math.abs(m);
+  return `GMT${m < 0 ? "−" : "+"}${Math.floor(a / 60)}${a % 60 ? `:${String(a % 60).padStart(2, "0")}` : ""}`;
+}
+
+/** The zone options, grouped. A zone outside the list (a saved meeting's, or the user's own) is kept at the top. */
+function ZoneOptions({ current }: { current: string }) {
+  const known = ZONE_GROUPS.some(([, zs]) => zs.some(([z]) => z === current));
+  return (
+    <>
+      {!known && current && <option value={current}>{current.replace(/_/g, " ")} ({gmt(current)})</option>}
+      {ZONE_GROUPS.map(([group, zs]) => (
+        <optgroup key={group} label={group}>
+          {zs.map(([z, label]) => <option key={z} value={z}>{label} ({gmt(z)})</option>)}
+        </optgroup>
+      ))}
+    </>
+  );
+}
+
+type WhenMode = "slots" | "times";
+
+function ModeSwitch({ mode, onMode }: { mode: WhenMode; onMode: (m: WhenMode) => void }) {
+  return (
+    <div className="inline-flex rounded-md border p-0.5 text-sm" role="tablist" aria-label="How to choose the time">
+      {([["slots", "Pick a slot"], ["times", "Set times"]] as const).map(([v, l]) => (
+        <button key={v} type="button" role="tab" aria-selected={mode === v} onClick={() => onMode(v)}
+          className={cn("rounded px-3 py-1", mode === v ? "bg-primary text-primary-foreground" : "hover:bg-accent")}>{l}</button>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * Set times, as in Teams: a start date, a start time and an end time, any time
+ * of day in 15-minute steps. The end may fall after midnight.
+ */
+function SetTimes({ timeZone, date, start, minutes, onChange }: {
+  timeZone: string;
+  date: string | null;
+  start: number | null;
+  minutes: number;
+  onChange: (v: { date: string | null; start: number | null; minutes: number }) => void;
+}) {
+  const today = todayKey(timeZone);
+  const starts = Array.from({ length: 1440 / TIME_STEP }, (_, i) => i * TIME_STEP);
+  const s = start ?? 9 * 60;
+  const ends = Array.from({ length: MAX_MINUTES / TIME_STEP }, (_, i) => s + (i + 1) * TIME_STEP);
+  const past = date && start !== null && zoned(date, start, timeZone).getTime() < Date.now();
+  return (
+    <div className="space-y-2">
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Field label="Start date">
+          <Input type="date" min={today} value={date ?? ""} onChange={(e) => onChange({ date: e.target.value || null, start: start ?? s, minutes })} />
+        </Field>
+        <Field label="Start time">
+          <Select value={start ?? ""} onChange={(e) => onChange({ date, start: e.target.value === "" ? null : Number(e.target.value), minutes })}>
+            <option value="">Choose…</option>
+            {starts.map((m) => <option key={m} value={m}>{slotLabel(m)}</option>)}
+          </Select>
+        </Field>
+        <Field label="End time">
+          <Select value={s + minutes} disabled={start === null} onChange={(e) => onChange({ date, start, minutes: Number(e.target.value) - s })}>
+            {ends.map((m) => <option key={m} value={m}>{slotLabel(m)} · {lengthLabel(m - s)}</option>)}
+          </Select>
+        </Field>
+      </div>
+      {past && <p className="text-sm text-destructive">That start time has already passed. Choose a later time.</p>}
+    </div>
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -90,6 +190,17 @@ function DateTimePicker({
     }
     return out;
   }, [date, timeZone, busy, minutes]);
+
+  // All 24 hours make a long list: open it at 9 am, or the next free time today.
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!date || !list.current) return;
+    const firstOpen = slots.find((s) => !s.past)?.min ?? 0;
+    const target = slot ?? Math.max(firstOpen, date === today ? firstOpen : 9 * 60);
+    const el = list.current.querySelector<HTMLElement>(`[data-min="${target}"]`);
+    if (el) list.current.scrollTop = el.offsetTop;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [date, timeZone]);
 
   return (
     <div className="grid gap-4 sm:grid-cols-[1fr_200px]">
@@ -135,10 +246,11 @@ function DateTimePicker({
       <div>
         <div className="mb-2 text-sm font-semibold">{date ? new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(`${date}T00:00:00Z`)) : "Pick a date"}</div>
         {date ? (
-          <div className="grid max-h-72 grid-cols-2 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-1">
+          <div ref={list} className="relative grid max-h-72 grid-cols-2 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-1">
             {slots.map((s) => (
               <button
                 key={s.min}
+                data-min={s.min}
                 type="button"
                 disabled={s.past}
                 onClick={() => onSlot(s.min)}
@@ -183,6 +295,7 @@ export function BookMeetingButton({ entityType: fixedType, entityId: fixedId }: 
   const [pending, start] = useTransition();
 
   const [step, setStep] = useState<1 | 2>(1);
+  const [mode, setMode] = useState<WhenMode>("slots");
   const [timeZone, setTimeZone] = useState("Asia/Karachi");
   const [date, setDate] = useState<string | null>(null);
   const [slot, setSlot] = useState<number | null>(null);
@@ -195,7 +308,7 @@ export function BookMeetingButton({ entityType: fixedType, entityId: fixedId }: 
   const [extra, setExtra] = useState("");
 
   function openDialog() {
-    setOpen(true); setError(null); setDone(null); setStep(1); setDate(null); setSlot(null);
+    setOpen(true); setError(null); setDone(null); setStep(1); setDate(null); setSlot(null); setMode("slots");
     if (fixedType && fixedId) load(fixedType, fixedId);
     else { setTarget(null); setCtx(null); }
   }
@@ -240,7 +353,8 @@ export function BookMeetingButton({ entityType: fixedType, entityId: fixedId }: 
   }
 
   const unused = (ctx?.suggestions ?? []).filter((s) => !people.some((p) => p.email.toLowerCase() === s.email.toLowerCase()));
-  const whenText = date && slot !== null
+  const startsPast = date && slot !== null && zoned(date, slot, timeZone).getTime() < Date.now();
+  const whenText = date && slot !== null && !startsPast
     ? `${new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${date}T00:00:00Z`))}, ${slotLabel(slot)} to ${slotLabel(slot + minutes)}`
     : null;
 
@@ -263,23 +377,28 @@ export function BookMeetingButton({ entityType: fixedType, entityId: fixedId }: 
             !error && <p className="text-sm text-muted-foreground">Loading…</p>
           ) : step === 1 ? (
             <>
+              <ModeSwitch mode={mode} onMode={(m) => { setMode(m); if (m === "slots") { setSlot(null); if (!DURATIONS.includes(minutes)) setMinutes(30); } }} />
               <div className="grid gap-3 sm:grid-cols-2">
-                <Field label="Duration">
-                  <Select value={minutes} onChange={(e) => setMinutes(Number(e.target.value))}>
-                    {DURATIONS.map((d) => <option key={d} value={d}>{d < 60 ? `${d} minutes` : `${d / 60} hour${d > 60 ? "s" : ""}`.replace("1.5 hours", "1½ hours")}</option>)}
-                  </Select>
-                </Field>
+                {mode === "slots" && (
+                  <Field label="Duration">
+                    <Select value={minutes} onChange={(e) => setMinutes(Number(e.target.value))}>
+                      {DURATIONS.map((d) => <option key={d} value={d}>{d < 60 ? `${d} minutes` : `${d / 60} hour${d > 60 ? "s" : ""}`.replace("1.5 hours", "1½ hours")}</option>)}
+                    </Select>
+                  </Field>
+                )}
                 <Field label="Time zone">
-                  <Select value={timeZone} onChange={(e) => { setTimeZone(e.target.value); setSlot(null); }}>
-                    {zoneList(ctx.timeZone).map((z) => <option key={z} value={z}>{z.replace(/_/g, " ")}</option>)}
+                  <Select value={timeZone} onChange={(e) => { setTimeZone(e.target.value); if (mode === "slots") setSlot(null); }}>
+                    <ZoneOptions current={timeZone} />
                   </Select>
                 </Field>
               </div>
-              <DateTimePicker timeZone={timeZone} busy={ctx.busy} date={date} slot={slot} minutes={minutes} onDate={(d) => { setDate(d); setSlot(null); }} onSlot={setSlot} />
+              {mode === "slots"
+                ? <DateTimePicker timeZone={timeZone} busy={ctx.busy} date={date} slot={slot} minutes={minutes} onDate={(d) => { setDate(d); setSlot(null); }} onSlot={setSlot} />
+                : <SetTimes timeZone={timeZone} date={date} start={slot} minutes={minutes} onChange={(v) => { setDate(v.date); setSlot(v.start); setMinutes(v.minutes); }} />}
               <div className="flex items-center justify-between gap-3 border-t pt-3">
                 <span className="text-sm text-muted-foreground">
                   {!fixedType && <button type="button" className="mr-3 text-primary hover:underline" onClick={() => { setTarget(null); setCtx(null); }}>Change person</button>}
-                  {whenText ?? "Pick a date, then a time."}
+                  {whenText ?? (mode === "slots" ? "Pick a date, then a time." : "Set the date, start and end.")}
                 </span>
                 <Button disabled={!whenText} onClick={() => { setError(null); setStep(2); }}>Next</Button>
               </div>
@@ -453,6 +572,8 @@ export function MeetingsList({ meetings, meId, timeZone }: { meetings: MeetingRo
   const [pending, start] = useTransition();
   const [date, setDate] = useState<string | null>(null);
   const [slot, setSlot] = useState<number | null>(null);
+  const [mode, setMode] = useState<WhenMode>("slots");
+  const [length, setLength] = useState(30);
   const fmt = (iso: string, tz: string) => new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true, timeZone: tz }).format(new Date(iso));
 
   function cancel(m: MeetingRow) {
@@ -468,7 +589,7 @@ export function MeetingsList({ meetings, meId, timeZone }: { meetings: MeetingRo
     if (!moving || !date || slot === null) return;
     start(async () => {
       setError(null);
-      const r = await rescheduleMeeting({ id: moving.id, startAt: zoned(date, slot, moving.timeZone).toISOString(), durationMinutes: moving.durationMinutes });
+      const r = await rescheduleMeeting({ id: moving.id, startAt: zoned(date, slot, moving.timeZone).toISOString(), durationMinutes: mode === "times" ? length : moving.durationMinutes });
       if (!r.ok) return setError(r.error);
       setMoving(null);
       softReload();
@@ -503,7 +624,7 @@ export function MeetingsList({ meetings, meId, timeZone }: { meetings: MeetingRo
             </div>
             {upcoming && (
               <div className="mt-2 flex gap-2">
-                <Button size="sm" variant="outline" disabled={pending} onClick={() => { setMoving(m); setDate(null); setSlot(null); setError(null); }}>Reschedule</Button>
+                <Button size="sm" variant="outline" disabled={pending} onClick={() => { setMoving(m); setDate(null); setSlot(null); setError(null); setMode("slots"); setLength(m.durationMinutes); }}>Reschedule</Button>
                 <Button size="sm" variant="ghost" disabled={pending} onClick={() => cancel(m)}>Cancel</Button>
               </div>
             )}
@@ -514,10 +635,13 @@ export function MeetingsList({ meetings, meId, timeZone }: { meetings: MeetingRo
         {moving && (
           <div className="space-y-4">
             {error && <Alert tone="danger">{error}</Alert>}
-            <DateTimePicker timeZone={moving.timeZone} busy={[]} date={date} slot={slot} minutes={moving.durationMinutes} onDate={(d) => { setDate(d); setSlot(null); }} onSlot={setSlot} />
+            <ModeSwitch mode={mode} onMode={(md) => { setMode(md); if (md === "slots") setSlot(null); }} />
+            {mode === "slots"
+              ? <DateTimePicker timeZone={moving.timeZone} busy={[]} date={date} slot={slot} minutes={moving.durationMinutes} onDate={(d) => { setDate(d); setSlot(null); }} onSlot={setSlot} />
+              : <SetTimes timeZone={moving.timeZone} date={date} start={slot} minutes={length} onChange={(v) => { setDate(v.date); setSlot(v.start); setLength(v.minutes); }} />}
             <div className="flex items-center justify-between gap-3 border-t pt-3">
               <span className="text-sm text-muted-foreground">Times in {moving.timeZone.replace(/_/g, " ")}. Everyone gets the updated invitation.</span>
-              <Button disabled={pending || !date || slot === null} onClick={reschedule}>{pending ? "Sending…" : "Move meeting"}</Button>
+              <Button disabled={pending || !date || slot === null || zoned(date, slot, moving.timeZone).getTime() < Date.now()} onClick={reschedule}>{pending ? "Sending…" : "Move meeting"}</Button>
             </div>
           </div>
         )}
