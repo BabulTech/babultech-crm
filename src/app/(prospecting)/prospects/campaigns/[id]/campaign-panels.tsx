@@ -35,8 +35,7 @@ export function EntriesTable({ campaignId, rows, canWrite, listQuery }: { campai
             <TH>Phone</TH>
             <TH>Status</TH>
             <TH>Priority</TH>
-            <TH>Touches</TH>
-            <TH priority="secondary">Last contacted</TH>
+            <TH>Last contact</TH>
             {canWrite && <TH />}
           </TR>
         </THead>
@@ -52,7 +51,7 @@ export function EntriesTable({ campaignId, rows, canWrite, listQuery }: { campai
               </TD>
               <TD>
                 {canWrite ? (
-                  <Select aria-label={`Status of ${e.businessName}`} value={e.status} disabled={pending} className="h-8 w-48"
+                  <Select aria-label={`Status of ${e.businessName}`} value={e.status} disabled={pending} className="h-8 w-40"
                     onChange={(ev) => run(() => setCampaignStatus(campaignId, e.prospectId, ev.target.value as CampaignStatus))}>
                     {CAMPAIGN_STATUSES.map((s) => <option key={s} value={s}>{CAMPAIGN_STATUS_LABELS[s]}</option>)}
                   </Select>
@@ -62,7 +61,7 @@ export function EntriesTable({ campaignId, rows, canWrite, listQuery }: { campai
               </TD>
               <TD>
                 {canWrite ? (
-                  <Select aria-label={`Priority of ${e.businessName}`} value={e.priority ?? ""} disabled={pending} className="h-8 w-36"
+                  <Select aria-label={`Priority of ${e.businessName}`} value={e.priority ?? ""} disabled={pending} className="h-8 w-28"
                     onChange={(ev) => run(() => setCampaignPriority(campaignId, e.prospectId, ev.target.value || null))}>
                     <option value="">—</option>
                     {e.priority && !priorities.some((p) => p.value === e.priority) && <option value={e.priority}>{e.priority}</option>}
@@ -70,8 +69,10 @@ export function EntriesTable({ campaignId, rows, canWrite, listQuery }: { campai
                   </Select>
                 ) : <span className="text-sm">{priorityLabel(e.priority)}</span>}
               </TD>
-              <TD className="tabular-nums">{e.touchCount}</TD>
-              <TD priority="secondary" className="text-sm text-muted-foreground">{e.lastContactedAt ? formatDate(e.lastContactedAt) : "Never"}</TD>
+              <TD className="whitespace-nowrap text-sm">
+                {e.lastContactedAt ? formatDate(e.lastContactedAt) : <span className="text-muted-foreground">Never</span>}
+                <span className="block text-xs text-muted-foreground tabular-nums">{e.touchCount} touch{e.touchCount === 1 ? "" : "es"}</span>
+              </TD>
               {canWrite && (
                 <TD>
                   <Button variant="ghost" size="sm" className="text-muted-foreground" disabled={pending}

@@ -66,7 +66,7 @@ export default async function ProspectCampaignPage({ params, searchParams }: { p
       </div>
 
       <div className="mt-6 grid gap-6 xl:grid-cols-3">
-        <Card className="xl:col-span-2">
+        <Card className="min-w-0 xl:col-span-2">
           <LiveEntries key={`${q.status ?? ""}`} campaignId={id} initial={entries} filter={filter} page={page} canWrite={canWrite} />
         </Card>
 
