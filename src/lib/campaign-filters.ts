@@ -1,4 +1,7 @@
 import { dayKeyIn, zonedInstant } from "./zoned-time";
+import type { PicklistMap } from "./picklists";
+import { CAMPAIGN_STATUSES, CAMPAIGN_STATUS_LABELS } from "./prospect-outreach";
+import { DEFAULT_STATUS_COLORS, isColor, type PicklistColor } from "./picklist-colors";
 
 /**
  * A campaign list as the campaign page shows it: status, search, priority and
@@ -18,6 +21,13 @@ export interface CampaignListFilter {
 
 /** Built-in priorities, used only if Settings → Prospect priority has not loaded. */
 export const PROSPECT_PRIORITIES = ["LOW", "MEDIUM", "HIGH", "IMPORTANT", "URGENT", "EMERGENCY"] as const;
+
+/** Campaign statuses for server pages: Settings order, names and colours, else the built-in ones. */
+export function campaignStatusOptions(map: PicklistMap): { value: string; label: string; color: PicklistColor | null }[] {
+  const configured = map.prospect_campaign_status;
+  const list = configured?.length ? configured : CAMPAIGN_STATUSES.map((s) => ({ value: s, label: CAMPAIGN_STATUS_LABELS[s], color: null }));
+  return list.map((o) => ({ value: o.value, label: o.label, color: isColor(o.color) ? o.color : DEFAULT_STATUS_COLORS[o.value] ?? null }));
+}
 
 export const FILTER_KEYS = ["status", "search", "priority", "contact", "from", "to"] as const;
 

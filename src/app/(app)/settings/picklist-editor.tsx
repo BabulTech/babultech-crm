@@ -10,6 +10,7 @@ import {
   addPicklistValue, updatePicklistValue, movePicklistValue, deletePicklistValue,
 } from "@/server/picklists";
 import type { Picklist } from "@/lib/picklists";
+import { COLOR_DOT, COLOR_LABELS, COLOR_TINT, PICKLIST_COLORS, isColor } from "@/lib/picklist-colors";
 
 type Result = { ok: true } | { ok: false; error: string };
 
@@ -53,8 +54,9 @@ export function PicklistEditor({ lists }: { lists: Picklist[] }) {
         <CardTitle>Dropdown lists</CardTitle>
         <CardDescription>
           The values offered in every dropdown. Records keep the value they already have when one is
-          hidden or removed. Locked lists drive workflow rules, so their values can be renamed,
-          reordered and hidden, but not added or deleted.
+          hidden or removed. Each value can have a colour, shown wherever it appears. Locked lists, and
+          values marked Built in, drive workflow rules, so they can be renamed, recoloured, reordered and
+          hidden, but not deleted.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -132,12 +134,25 @@ export function PicklistEditor({ lists }: { lists: Picklist[] }) {
                       ) : (
                         <>
                           <span className="flex-1 text-sm">
-                            {v.label}
+                            {isColor(v.color)
+                              ? <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium ${COLOR_TINT[v.color]}`}><span className={`h-1.5 w-1.5 rounded-full ${COLOR_DOT[v.color]}`} />{v.label}</span>
+                              : v.label}
                             {v.label !== v.value && (
                               <span className="ml-2 font-mono text-xs text-muted-foreground">{v.value}</span>
                             )}
                           </span>
                           {!v.active && <Badge tone="neutral">Hidden</Badge>}
+                          {v.system && <Badge tone="neutral" title="Built in: the CRM relies on it, so it can be hidden but not deleted.">Built in</Badge>}
+                          <Select
+                            aria-label={`Colour of ${v.label}`}
+                            value={v.color ?? ""}
+                            disabled={pending}
+                            className="h-8 w-28 text-xs"
+                            onChange={(e) => run(() => updatePicklistValue(v.id, { color: e.target.value || null }))}
+                          >
+                            <option value="">No colour</option>
+                            {PICKLIST_COLORS.map((c) => <option key={c} value={c}>{COLOR_LABELS[c]}</option>)}
+                          </Select>
                           <IconButton label="Move up" disabled={pending || i === 0} onClick={() => run(() => movePicklistValue(v.id, "up"))}>
                             <ArrowUp className="h-4 w-4" />
                           </IconButton>
@@ -154,7 +169,7 @@ export function PicklistEditor({ lists }: { lists: Picklist[] }) {
                           >
                             {v.active ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                           </IconButton>
-                          {!list.locked && (
+                          {!list.locked && !v.system && (
                             <IconButton
                               label={`Remove ${v.label}`}
                               danger

@@ -5,9 +5,7 @@ import Link from "next/link";
 import { useState, useTransition } from "react";
 import { Alert, Badge, Button, Card, CardContent, CardHeader, CardTitle, Select, Table, THead, TBody, TR, TH, TD } from "@/components/ui";
 import { formatDate } from "@/lib/utils";
-import { CAMPAIGN_STATUSES, CAMPAIGN_STATUS_LABELS, CAMPAIGN_STATUS_TONE, type CampaignStatus } from "@/lib/prospect-outreach";
-import { usePicklist } from "@/components/picklist";
-import { PROSPECT_PRIORITIES } from "@/lib/campaign-filters";
+import { ColoredBadge, ColoredSelect, useCampaignStatuses, usePriorities } from "@/components/colored-choice";
 import { removeCampaignEntry, setCampaignPriority, setCampaignStatus, setProspectCampaignMember, type CampaignEntryRow } from "@/server/prospect-campaigns";
 import { CampaignForm, type CampaignValues, type MarketingCampaignOption } from "../campaign-form";
 
@@ -15,8 +13,9 @@ import { CampaignForm, type CampaignValues, type MarketingCampaignOption } from 
 export function EntriesTable({ campaignId, rows, canWrite, listQuery }: { campaignId: string; rows: CampaignEntryRow[]; canWrite: boolean; /** campaign, status and search, for Previous / Next on the prospect page. */ listQuery?: string }) {
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
-  const priorities = usePicklist("prospect_priority", { fallback: PROSPECT_PRIORITIES });
-  const priorityLabel = (v: string | null) => (v ? priorities.find((p) => p.value === v)?.label ?? v : "—");
+  const priorities = usePriorities();
+  const statuses = useCampaignStatuses();
+  const withCurrent = (list: typeof statuses, v: string | null) => (v && !list.some((o) => o.value === v) ? [{ value: v, label: v, color: null }, ...list] : list);
   const run = (action: () => Promise<{ ok: boolean; error?: string }>) => start(async () => {
     const r = await action();
     if (r.ok) softReload();
@@ -51,23 +50,17 @@ export function EntriesTable({ campaignId, rows, canWrite, listQuery }: { campai
               </TD>
               <TD>
                 {canWrite ? (
-                  <Select aria-label={`Status of ${e.businessName}`} value={e.status} disabled={pending} className="h-8 w-40"
-                    onChange={(ev) => run(() => setCampaignStatus(campaignId, e.prospectId, ev.target.value as CampaignStatus))}>
-                    {CAMPAIGN_STATUSES.map((s) => <option key={s} value={s}>{CAMPAIGN_STATUS_LABELS[s]}</option>)}
-                  </Select>
+                  <ColoredSelect aria-label={`Status of ${e.businessName}`} value={e.status} disabled={pending} className="w-44"
+                    options={withCurrent(statuses, e.status)} onChange={(v) => run(() => setCampaignStatus(campaignId, e.prospectId, v))} />
                 ) : (
-                  <Badge tone={CAMPAIGN_STATUS_TONE[e.status]}>{CAMPAIGN_STATUS_LABELS[e.status]}</Badge>
+                  <ColoredBadge option={statuses.find((s) => s.value === e.status)} fallback={e.status} />
                 )}
               </TD>
               <TD>
                 {canWrite ? (
-                  <Select aria-label={`Priority of ${e.businessName}`} value={e.priority ?? ""} disabled={pending} className="h-8 w-28"
-                    onChange={(ev) => run(() => setCampaignPriority(campaignId, e.prospectId, ev.target.value || null))}>
-                    <option value="">—</option>
-                    {e.priority && !priorities.some((p) => p.value === e.priority) && <option value={e.priority}>{e.priority}</option>}
-                    {priorities.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
-                  </Select>
-                ) : <span className="text-sm">{priorityLabel(e.priority)}</span>}
+                  <ColoredSelect aria-label={`Priority of ${e.businessName}`} value={e.priority ?? ""} disabled={pending} className="w-32" empty="—"
+                    options={withCurrent(priorities, e.priority)} onChange={(v) => run(() => setCampaignPriority(campaignId, e.prospectId, v || null))} />
+                ) : <ColoredBadge option={priorities.find((p) => p.value === e.priority)} />}
               </TD>
               <TD className="whitespace-nowrap text-sm">
                 {e.lastContactedAt ? formatDate(e.lastContactedAt) : <span className="text-muted-foreground">Never</span>}

@@ -8,10 +8,10 @@ import { notFound } from "next/navigation";
 import { requireUser, can, PERMISSIONS } from "@/lib/authz";
 import { Button, PageHeader, Card, CardContent, CardHeader, CardTitle, DetailRow, Badge, Forbidden, Alert } from "@/components/ui";
 import { formatDate, formatDateTime, humanize } from "@/lib/utils";
-import { LAST_CONTACT_LABELS, filterFromParams, filterToParams } from "@/lib/campaign-filters";
+import { LAST_CONTACT_LABELS, campaignStatusOptions, filterFromParams, filterToParams } from "@/lib/campaign-filters";
 import { PROSPECT_STATUS_LABELS } from "@/lib/prospects";
 import { getProspect, listDatasets, nextProspectAfter, prevProspectBefore } from "@/server/prospects";
-import { CAMPAIGN_STATUS_LABELS, type CampaignStatus } from "@/lib/prospect-outreach";
+import { getPicklistMap } from "@/server/picklists";
 import { ContactPoints, PeoplePanel, ProspectEditor, TagEditor } from "./prospect-panels";
 import { OutreachHistory, OutreachPanel, ProspectTasks } from "./outreach-panel";
 import { QualifyButton } from "./qualify-button";
@@ -49,9 +49,10 @@ export default async function ProspectPage({ params, searchParams }: { params: P
   const hrefFor = (pid: string | null) => (pid ? `/prospects/${pid}${fromList ? `?${listQuery}` : ""}` : null);
   const prevHref = hrefFor(nav.prev);
   const nextHref = hrefFor(nav.next);
+  const picklists = fromList ? await getPicklistMap() : {};
   const listLabel = [
-    listStatus ? CAMPAIGN_STATUS_LABELS[listStatus as CampaignStatus] ?? listStatus : "All",
-    filter.priority && (filter.priority === "-" ? "No priority" : humanize(filter.priority)),
+    listStatus ? campaignStatusOptions(picklists).find((s) => s.value === listStatus)?.label ?? listStatus : "All",
+    filter.priority && (filter.priority === "-" ? "No priority" : picklists.prospect_priority?.find((o) => o.value === filter.priority)?.label ?? humanize(filter.priority)),
     filter.contact && (filter.contact === "range"
       ? `Contacted ${filter.from ? formatDate(filter.from) : "…"} to ${filter.to ? formatDate(filter.to) : "…"}`
       : filter.contact === "never" ? "Never contacted" : `Contacted ${LAST_CONTACT_LABELS[filter.contact]?.toLowerCase() ?? filter.contact}`),

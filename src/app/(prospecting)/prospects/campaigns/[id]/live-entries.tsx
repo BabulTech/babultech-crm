@@ -4,9 +4,8 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { Search, X } from "lucide-react";
 import { Button, Input, Select } from "@/components/ui";
 import { formatNumber } from "@/lib/utils";
-import { usePicklist } from "@/components/picklist";
-import { CAMPAIGN_STATUSES, CAMPAIGN_STATUS_LABELS } from "@/lib/prospect-outreach";
-import { FILTER_KEYS, LAST_CONTACT_OPTIONS, PROSPECT_PRIORITIES, filterToParams, type CampaignListFilter } from "@/lib/campaign-filters";
+import { useCampaignStatuses, usePriorities } from "@/components/colored-choice";
+import { FILTER_KEYS, LAST_CONTACT_OPTIONS, filterToParams, type CampaignListFilter } from "@/lib/campaign-filters";
 import { listCampaignEntries } from "@/server/prospect-campaigns";
 import { EntriesTable } from "./campaign-panels";
 
@@ -32,7 +31,8 @@ export function LiveEntries({ campaignId, initial, filter: initialFilter, page: 
   const [loading, start] = useTransition();
   const first = useRef(true);
   const seq = useRef(0);
-  const priorities = usePicklist("prospect_priority", { fallback: PROSPECT_PRIORITIES });
+  const priorities = usePriorities();
+  const statuses = useCampaignStatuses();
 
   const set = (changes: Partial<CampaignListFilter>) => { setF((old) => ({ ...old, ...changes })); setPage(0); };
   const key = JSON.stringify(f);
@@ -75,7 +75,7 @@ export function LiveEntries({ campaignId, initial, filter: initialFilter, page: 
         </div>
         <Select value={f.status ?? ""} onChange={(e) => set({ status: e.target.value })} className="w-48" aria-label="Status">
           <option value="">All statuses</option>
-          {CAMPAIGN_STATUSES.map((s) => <option key={s} value={s}>{CAMPAIGN_STATUS_LABELS[s]}</option>)}
+          {statuses.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
         </Select>
         <Select value={f.priority ?? ""} onChange={(e) => set({ priority: e.target.value })} className="w-40" aria-label="Priority">
           <option value="">All priorities</option>

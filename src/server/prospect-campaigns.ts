@@ -155,7 +155,7 @@ export async function listProspectWorkers() {
 
 export interface CampaignEntryRow {
   id: string; prospectId: string; businessName: string; region: string | null; icpTier: string | null; phone: string | null;
-  status: CampaignStatus; touchCount: number; lastContactedAt: string | null; assignedTo: string | null; priority: string | null;
+  status: string; touchCount: number; lastContactedAt: string | null; assignedTo: string | null; priority: string | null;
 }
 
 export async function listCampaignEntries(campaignId: string, filters: CampaignListFilter, page = 0): Promise<{ rows: CampaignEntryRow[]; total: number }> {
@@ -188,7 +188,7 @@ export async function listCampaignEntries(campaignId: string, filters: CampaignL
       return {
         id: e.id, prospectId: e.prospectId, businessName: p?.businessName ?? "", region: p?.region ?? null, icpTier: p?.icpTier ?? null,
         phone: (p?.phones ?? []).sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary))[0]?.phone ?? null,
-        status: e.status as CampaignStatus, touchCount: e.touchCount, lastContactedAt: e.lastContactedAt, priority: e.priority ?? null,
+        status: String(e.status), touchCount: e.touchCount, lastContactedAt: e.lastContactedAt, priority: e.priority ?? null,
         assignedTo: (one(e.assignee) as { fullName?: string } | null)?.fullName ?? null,
       };
     }),
@@ -256,10 +256,11 @@ export async function assignCampaignEntries(entryIds: string[], userId: string |
 }
 
 /** Moves a prospect to another status in a campaign, and records the change. */
-export async function setCampaignStatus(campaignId: string, prospectId: string, status: CampaignStatus, note?: string | null): Promise<ActionResult> {
+export async function setCampaignStatus(campaignId: string, prospectId: string, status: string, note?: string | null): Promise<ActionResult> {
   const auth = await authorize(PERMISSIONS.PROSPECT_WRITE);
   if (!auth.ok) return auth;
-  if (!(CAMPAIGN_STATUSES as readonly string[]).includes(status)) return { ok: false, error: "Status: choose one of the options." };
+  // Any status in Settings → Prospect campaign status; the database checks the list.
+  if (!/^[a-z0-9_]{1,30}$/.test(status)) return { ok: false, error: "Status: choose one of the options." };
   const db = await supabaseServer();
   const { data: entry } = await db.from("prospect_campaign_entry").select("id, status").eq("campaignId", campaignId).eq("prospectId", prospectId).maybeSingle();
   if (!entry) return { ok: false, error: "This prospect is not in that campaign." };

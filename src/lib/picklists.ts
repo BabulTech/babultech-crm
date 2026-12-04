@@ -14,6 +14,10 @@ export interface PicklistValue {
   label: string;
   sortOrder: number;
   active: boolean;
+  /** A preset colour name (lib/picklist-colors), or null. */
+  color: string | null;
+  /** Built in: the code relies on it, so it can be hidden but not deleted. */
+  system: boolean;
 }
 
 export interface Picklist {
@@ -27,7 +31,7 @@ export interface Picklist {
 }
 
 /** Active values of each list, in display order: what the forms read. */
-export type PicklistMap = Record<string, { value: string; label: string }[]>;
+export type PicklistMap = Record<string, { value: string; label: string; color?: string | null }[]>;
 
 /** Keys the code refers to. Kept in step with the seed in the migration. */
 export type PicklistKey =
@@ -46,7 +50,7 @@ export type PicklistKey =
   // People: the kinds of team, and what a hire gets besides pay.
   | "team_type" | "hire_benefit"
   // How urgent a prospect is within an outreach campaign.
-  | "prospect_priority";
+  | "prospect_priority" | "prospect_campaign_status";
 
 /**
  * A value from an open, enum-backed list. Administrators can add values in

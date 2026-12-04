@@ -7,11 +7,10 @@ import { formatDate, formatDateTime } from "@/lib/utils";
 import { AddToCalendar } from "@/components/add-to-calendar";
 import { OutreachTaskButton } from "@/components/outreach-task-dialog";
 import { TaskWhen } from "@/components/task-when";
-import { usePicklist } from "@/components/picklist";
-import { PROSPECT_PRIORITIES } from "@/lib/campaign-filters";
+import { ColoredBadge, ColoredSelect, useCampaignStatuses, usePriorities } from "@/components/colored-choice";
 import {
-  ACTIVITY_LABELS, CAMPAIGN_STATUSES, CAMPAIGN_STATUS_LABELS, CHANNELS, CHANNEL_LABELS, QUICK_LOG_ACTIONS, TASK_TYPE_LABELS,
-  channelAllows, type CampaignStatus, type Channel, type QuickLogAction,
+  ACTIVITY_LABELS, CAMPAIGN_STATUS_LABELS, CHANNELS, CHANNEL_LABELS, QUICK_LOG_ACTIONS, TASK_TYPE_LABELS,
+  channelAllows, type Channel, type QuickLogAction,
 } from "@/lib/prospect-outreach";
 import {
   addProspectNote, addProspectsToCampaign, quickLogProspect, setCampaignPriority, setCampaignStatus, setProspectTaskDone, type QuickLogResult,
@@ -47,7 +46,8 @@ export function OutreachPanel({ prospectId, entries, campaignId, people, campaig
   useEffect(() => setStatus(entry?.status ?? ""), [entry?.status]);
   const [priority, setPriority] = useState(entry?.priority ?? "");
   useEffect(() => setPriority(entry?.priority ?? ""), [entry?.priority]);
-  const priorities = usePicklist("prospect_priority", { fallback: PROSPECT_PRIORITIES, current: entry?.priority ?? null });
+  const priorities = usePriorities(entry?.priority ?? null);
+  const statuses = useCampaignStatuses(entry?.status ?? null);
   const fixed = (entry?.campaign?.defaultChannel ?? null) as Channel | null;
   const [channel, setChannel] = useState<Channel | "">(fixed ?? "");
   const primary = people.filter((p) => p.isPrimary);
@@ -126,29 +126,22 @@ export function OutreachPanel({ prospectId, entries, campaignId, people, campaig
         <div className="flex flex-wrap items-center gap-3 text-sm">
           <span className="text-muted-foreground">Status</span>
           {canWrite ? (
-            <Select aria-label="Status in this campaign" value={status} className="h-8 w-52"
-              onChange={(e) => {
-                const next = e.target.value;
+            <ColoredSelect aria-label="Status in this campaign" value={status} className="w-56" options={statuses}
+              onChange={(next) => {
                 setStatus(next);
                 setError(null);
-                start(async () => { const r = await setCampaignStatus(entry.campaignId, prospectId, next as CampaignStatus); if (r.ok) reload(); else { setStatus(entry.status); setError(r.error); } });
-              }}>
-              {CAMPAIGN_STATUSES.map((s) => <option key={s} value={s}>{CAMPAIGN_STATUS_LABELS[s]}</option>)}
-            </Select>
-          ) : <Badge tone="info">{CAMPAIGN_STATUS_LABELS[status as CampaignStatus]}</Badge>}
+                start(async () => { const r = await setCampaignStatus(entry.campaignId, prospectId, next); if (r.ok) reload(); else { setStatus(entry.status); setError(r.error); } });
+              }}            />
+          ) : <ColoredBadge option={statuses.find((s) => s.value === status)} />}
           <span className="text-muted-foreground">Priority</span>
           {canWrite ? (
-            <Select aria-label="Priority in this campaign" value={priority} className="h-8 w-40"
-              onChange={(e) => {
-                const next = e.target.value;
+            <ColoredSelect aria-label="Priority in this campaign" value={priority} className="w-40" options={priorities} empty="No priority"
+              onChange={(next) => {
                 setPriority(next);
                 setError(null);
                 start(async () => { const r = await setCampaignPriority(entry.campaignId, prospectId, next || null); if (r.ok) reload(); else { setPriority(entry.priority ?? ""); setError(r.error); } });
-              }}>
-              <option value="">No priority</option>
-              {priorities.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
-            </Select>
-          ) : <Badge>{priorities.find((p) => p.value === priority)?.label ?? "No priority"}</Badge>}
+              }}            />
+          ) : <ColoredBadge option={priorities.find((p) => p.value === priority)} fallback="No priority" />}
           <span className="text-muted-foreground">{entry.touchCount} touch{entry.touchCount === 1 ? "" : "es"} · last {entry.lastContactedAt ? formatDateTime(entry.lastContactedAt) : "never"}</span>
         </div>
 
@@ -168,7 +161,7 @@ export function OutreachPanel({ prospectId, entries, campaignId, people, campaig
                 <Button size="sm" disabled={pending} onClick={() => start(async () => {
                   const r = await setCampaignStatus(entry.campaignId, prospectId, result.suggestion!);
                   if (r.ok) { setResult(null); reload(); } else setError(r.error);
-                })}>Move to {CAMPAIGN_STATUS_LABELS[result.suggestion]}</Button>
+                })}>Move to {statuses.find((s) => s.value === result.suggestion)?.label ?? CAMPAIGN_STATUS_LABELS[result.suggestion]}</Button>
               )}
               {nextHref && <Button size="sm" variant="outline" asChild><a href={nextHref}>Next prospect ▶</a></Button>}
               <Button size="sm" variant="ghost" onClick={() => { setResult(null); reload(); }}>Done</Button>
@@ -223,6 +216,7 @@ export function OutreachPanel({ prospectId, entries, campaignId, people, campaig
 
 /** Everything logged on the prospect, newest first, with a box to add a note. */
 export function OutreachHistory({ prospectId, campaignId, activities, canWrite }: { prospectId: string; campaignId: string | null; activities: Activity[]; canWrite: boolean }) {
+  const statuses = useCampaignStatuses();
   const reload = useReload();
   const [pending, start] = useTransition();
   const [note, setNote] = useState("");
@@ -247,7 +241,7 @@ export function OutreachHistory({ prospectId, campaignId, activities, canWrite }
                   {a.channel && <span className="text-muted-foreground"> · {CHANNEL_LABELS[a.channel as Channel] ?? a.channel}</span>}
                   {a.person && <span className="text-muted-foreground"> · {a.person.name}{a.person.role ? ` (${a.person.role})` : ""}</span>}
                 </p>
-                {a.content && <p className="mt-0.5 whitespace-pre-wrap">{a.type === "STATUS_CHANGED" ? a.content.replace(/[a-z_]+/g, (s) => CAMPAIGN_STATUS_LABELS[s as CampaignStatus] ?? s) : a.content}</p>}
+                {a.content && <p className="mt-0.5 whitespace-pre-wrap">{a.type === "STATUS_CHANGED" ? a.content.replace(/^([a-z0-9_]+) → ([a-z0-9_]+)/, (_, from: string, to: string) => `${statuses.find((s) => s.value === from)?.label ?? from} → ${statuses.find((s) => s.value === to)?.label ?? to}`) : a.content}</p>}
                 <p className="mt-0.5 text-xs text-muted-foreground">{[a.actor, formatDateTime(a.occurredAt), a.campaign].filter(Boolean).join(" · ")}</p>
               </li>
             ))}

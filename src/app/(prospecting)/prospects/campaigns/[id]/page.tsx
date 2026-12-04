@@ -2,11 +2,14 @@ import { notFound } from "next/navigation";
 import { requireUser, can, PERMISSIONS } from "@/lib/authz";
 import { PageHeader, Card, CardContent, CardHeader, CardTitle, StatTile, Button, Forbidden, Badge } from "@/components/ui";
 import { formatNumber, formatDate, humanize } from "@/lib/utils";
-import { CAMPAIGN_STATUSES, CAMPAIGN_STATUS_LABELS, CHANNEL_LABELS, type Channel } from "@/lib/prospect-outreach";
+import { CHANNEL_LABELS, type Channel } from "@/lib/prospect-outreach";
 import { getProspectCampaign, listCampaignEntries, listMarketingCampaignOptions, listProspectWorkers } from "@/server/prospect-campaigns";
 import { CampaignSettings, CampaignTeam } from "./campaign-panels";
 import { LiveEntries } from "./live-entries";
-import { filterFromParams } from "@/lib/campaign-filters";
+import { campaignStatusOptions, filterFromParams } from "@/lib/campaign-filters";
+import { getPicklistMap } from "@/server/picklists";
+import { COLOR_DOT, COLOR_EDGE } from "@/lib/picklist-colors";
+import { cn } from "@/lib/utils";
 
 type Params = { status?: string; search?: string; page?: string; priority?: string; contact?: string; from?: string; to?: string };
 
@@ -18,13 +21,17 @@ export default async function ProspectCampaignPage({ params, searchParams }: { p
   const q = await searchParams;
   const filter = filterFromParams(q);
   const page = Math.max(0, Number(q.page ?? 0) || 0);
-  const [campaign, entries, workers, next, marketingCampaigns] = await Promise.all([
+  const [campaign, entries, workers, next, marketingCampaigns, picklists] = await Promise.all([
     getProspectCampaign(id),
     listCampaignEntries(id, filter, page),
     canWrite ? listProspectWorkers() : Promise.resolve([]),
     listCampaignEntries(id, { status: "new" }, 0),
     canWrite ? listMarketingCampaignOptions() : Promise.resolve([]),
+    getPicklistMap(),
   ]);
+  // Settings order and colours; a status in use but since hidden still gets its tile.
+  const options = campaignStatusOptions(picklists);
+  const statuses = [...options, ...Object.keys(campaign?.stats.byStatus ?? {}).filter((s) => !options.some((o) => o.value === s)).map((s) => ({ value: s, label: s, color: null }))];
   if (!campaign) notFound();
 
   // Plain links: a client-side change of only the query string did not take
@@ -58,9 +65,10 @@ export default async function ProspectCampaignPage({ params, searchParams }: { p
 
       <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9">
         <a href={link({ status: null, search: null, page: null })}><StatTile label="All" value={formatNumber(campaign.stats.total, 0)} tone={!q.status ? "info" : "neutral"} /></a>
-        {CAMPAIGN_STATUSES.map((s) => (
-          <a key={s} href={link({ status: s, search: null, page: null })}>
-            <StatTile label={CAMPAIGN_STATUS_LABELS[s]} value={formatNumber(by[s] ?? 0, 0)} tone={q.status === s ? "info" : "neutral"} />
+        {statuses.map((s) => (
+          <a key={s.value} href={link({ status: s.value, search: null, page: null })}
+            className={cn("rounded-xl border-t-4 border-t-transparent", s.color && COLOR_EDGE[s.color])}>
+            <StatTile label={s.label} value={formatNumber(by[s.value] ?? 0, 0)} tone={q.status === s.value ? "info" : "neutral"} />
           </a>
         ))}
       </div>

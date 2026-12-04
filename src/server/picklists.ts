@@ -5,6 +5,7 @@ import { z } from "zod";
 import { supabaseServer, supabaseAdmin } from "@/lib/supabase";
 import { authorize, requireUser, PERMISSIONS } from "@/lib/authz";
 import type { Picklist, PicklistMap } from "@/lib/picklists";
+import { PICKLIST_COLORS } from "@/lib/picklist-colors";
 
 type Result = { ok: true } | { ok: false; error: string };
 
@@ -27,7 +28,7 @@ const loadPicklistMap = unstable_cache(
   async (): Promise<PicklistMap> => {
     const { data, error } = await supabaseAdmin()
       .from("picklist_value")
-      .select("picklistKey, value, label, sortOrder")
+      .select("picklistKey, value, label, sortOrder, color")
       .eq("active", true)
       .order("sortOrder")
       .order("label");
@@ -36,7 +37,7 @@ const loadPicklistMap = unstable_cache(
 
     const map: PicklistMap = {};
     for (const row of data ?? []) {
-      (map[row.picklistKey] ??= []).push({ value: row.value, label: row.label });
+      (map[row.picklistKey] ??= []).push({ value: row.value, label: row.label, color: row.color ?? null });
     }
     return map;
   },
@@ -76,12 +77,15 @@ export async function getPicklistsForAdmin(): Promise<Picklist[]> {
         label: v.label,
         sortOrder: v.sortOrder,
         active: v.active,
+        color: v.color ?? null,
+        system: Boolean(v.system),
       })),
   }));
 }
 
 function done(): Result {
-  // Every form reads these, so every page is stale.
+  // Every form reads these, so every page is stale, and so is the cached map.
+  revalidateTag(PICKLIST_TAG);
   revalidatePath("/", "layout");
   return { ok: true };
 }
@@ -120,6 +124,7 @@ export async function addPicklistValue(
   });
   if (error) return { ok: false, error: error.message };
 
+  revalidateTag(PICKLIST_TAG);
   revalidatePath("/", "layout");
   return { ok: true, value: { value: String(data.value), label: String(data.label) } };
 }
@@ -128,12 +133,13 @@ const updateSchema = z.object({
   id: z.string().uuid(),
   label: z.string().trim().min(1, "Give the value a name.").max(100, "That name is too long.").optional(),
   active: z.boolean().optional(),
+  color: z.enum(PICKLIST_COLORS).nullable().optional(),
 });
 
 /** Rename or hide/show a value. Works on locked lists too. */
 export async function updatePicklistValue(
   id: string,
-  patch: { label?: string; active?: boolean },
+  patch: { label?: string; active?: boolean; color?: string | null },
 ): Promise<Result> {
   const auth = await authorize(PERMISSIONS.ADMIN);
   if (!auth.ok) return { ok: false, error: auth.error };
