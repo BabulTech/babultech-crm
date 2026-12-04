@@ -7,7 +7,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUser, can, PERMISSIONS } from "@/lib/authz";
 import { Button, PageHeader, Card, CardContent, CardHeader, CardTitle, DetailRow, Badge, Forbidden, Alert } from "@/components/ui";
-import { formatDateTime } from "@/lib/utils";
+import { formatDate, formatDateTime, humanize } from "@/lib/utils";
+import { LAST_CONTACT_LABELS, filterFromParams, filterToParams } from "@/lib/campaign-filters";
 import { PROSPECT_STATUS_LABELS } from "@/lib/prospects";
 import { getProspect, listDatasets, nextProspectAfter, prevProspectBefore } from "@/server/prospects";
 import { CAMPAIGN_STATUS_LABELS, type CampaignStatus } from "@/lib/prospect-outreach";
@@ -16,13 +17,16 @@ import { OutreachHistory, OutreachPanel, ProspectTasks } from "./outreach-panel"
 import { QualifyButton } from "./qualify-button";
 import { getCampaignNeighbors, getProspectOutreach, listProspectCampaigns, listProspectWorkers } from "@/server/prospect-campaigns";
 
-export default async function ProspectPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ campaign?: string; status?: string; search?: string }> }) {
+export default async function ProspectPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string | undefined>> }) {
   const me = await requireUser();
   if (!can(me, PERMISSIONS.PROSPECT_READ) && !can(me, PERMISSIONS.PROSPECT_WRITE)) return <Forbidden what="prospects" />;
   const canWrite = can(me, PERMISSIONS.PROSPECT_WRITE);
   const isPartner = Boolean(me.partnerId);
   const { id } = await params;
-  const { campaign: wanted, status: listStatus, search: listSearch } = await searchParams;
+  const sp = await searchParams;
+  const wanted = sp.campaign;
+  const filter = filterFromParams(sp);
+  const { status: listStatus, search: listSearch } = filter;
   const [p, datasets, outreach, campaigns] = await Promise.all([
     getProspect(id),
     canWrite ? listDatasets() : Promise.resolve([]),
@@ -35,9 +39,9 @@ export default async function ProspectPage({ params, searchParams }: { params: P
   // Previous / Next: through the campaign list this was opened from (same
   // status and search, A–Z); opened from anywhere else, all active prospects A–Z.
   const fromList = Boolean(wanted && campaignId === wanted);
-  const listQuery = new URLSearchParams(Object.entries({ campaign: campaignId ?? "", status: listStatus ?? "", search: listSearch ?? "" }).filter(([, v]) => v)).toString();
+  const listQuery = filterToParams(filter, { campaign: campaignId }).toString();
   const nav = fromList
-    ? await getCampaignNeighbors(campaignId!, listStatus ?? null, listSearch ?? null, id)
+    ? await getCampaignNeighbors(campaignId!, filter, id)
     : { position: null, total: 0, ...Object.fromEntries(await Promise.all([
         prevProspectBefore(p.businessName ?? "", id).then((v) => ["prev", v]),
         nextProspectAfter(p.businessName ?? "", id).then((v) => ["next", v]),
@@ -45,7 +49,13 @@ export default async function ProspectPage({ params, searchParams }: { params: P
   const hrefFor = (pid: string | null) => (pid ? `/prospects/${pid}${fromList ? `?${listQuery}` : ""}` : null);
   const prevHref = hrefFor(nav.prev);
   const nextHref = hrefFor(nav.next);
-  const listLabel = listStatus ? CAMPAIGN_STATUS_LABELS[listStatus as CampaignStatus] ?? listStatus : "All";
+  const listLabel = [
+    listStatus ? CAMPAIGN_STATUS_LABELS[listStatus as CampaignStatus] ?? listStatus : "All",
+    filter.priority && (filter.priority === "-" ? "No priority" : humanize(filter.priority)),
+    filter.contact && (filter.contact === "range"
+      ? `Contacted ${filter.from ? formatDate(filter.from) : "…"} to ${filter.to ? formatDate(filter.to) : "…"}`
+      : filter.contact === "never" ? "Never contacted" : `Contacted ${LAST_CONTACT_LABELS[filter.contact]?.toLowerCase() ?? filter.contact}`),
+  ].filter(Boolean).join(" · ");
   const canQualify = can(me, PERMISSIONS.PROSPECT_QUALIFY) && p.status === "ACTIVE";
   // A partner's prospect becomes their own lead, so they choose no sales owner.
   const owners = canQualify && !isPartner ? await listProspectWorkers() : [];
@@ -62,7 +72,7 @@ export default async function ProspectPage({ params, searchParams }: { params: P
         description={[p.industry, p.dataset?.name].filter(Boolean).join(" · ") || undefined}
       >
         {fromList && (
-          <Link href={`/prospects/campaigns/${campaignId}?${new URLSearchParams(Object.entries({ status: listStatus ?? "", search: listSearch ?? "" }).filter(([, v]) => v)).toString()}`}
+          <Link href={`/prospects/campaigns/${campaignId}?${filterToParams(filter).toString()}`}
             className="self-center text-sm text-muted-foreground hover:text-foreground hover:underline">
             {nav.position ? `${nav.position} of ${nav.total}` : `${nav.total} in list`} · {listLabel}{listSearch ? ` · “${listSearch}”` : ""}
           </Link>

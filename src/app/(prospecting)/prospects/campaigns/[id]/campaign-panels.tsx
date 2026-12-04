@@ -6,13 +6,17 @@ import { useState, useTransition } from "react";
 import { Alert, Badge, Button, Card, CardContent, CardHeader, CardTitle, Select, Table, THead, TBody, TR, TH, TD } from "@/components/ui";
 import { formatDate } from "@/lib/utils";
 import { CAMPAIGN_STATUSES, CAMPAIGN_STATUS_LABELS, CAMPAIGN_STATUS_TONE, type CampaignStatus } from "@/lib/prospect-outreach";
-import { removeCampaignEntry, setCampaignStatus, setProspectCampaignMember, type CampaignEntryRow } from "@/server/prospect-campaigns";
+import { usePicklist } from "@/components/picklist";
+import { PROSPECT_PRIORITIES } from "@/lib/campaign-filters";
+import { removeCampaignEntry, setCampaignPriority, setCampaignStatus, setProspectCampaignMember, type CampaignEntryRow } from "@/server/prospect-campaigns";
 import { CampaignForm, type CampaignValues, type MarketingCampaignOption } from "../campaign-form";
 
 /** The campaign's prospects, with their status changeable in place. */
 export function EntriesTable({ campaignId, rows, canWrite, listQuery }: { campaignId: string; rows: CampaignEntryRow[]; canWrite: boolean; /** campaign, status and search, for Previous / Next on the prospect page. */ listQuery?: string }) {
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const priorities = usePicklist("prospect_priority", { fallback: PROSPECT_PRIORITIES });
+  const priorityLabel = (v: string | null) => (v ? priorities.find((p) => p.value === v)?.label ?? v : "—");
   const run = (action: () => Promise<{ ok: boolean; error?: string }>) => start(async () => {
     const r = await action();
     if (r.ok) softReload();
@@ -30,6 +34,7 @@ export function EntriesTable({ campaignId, rows, canWrite, listQuery }: { campai
             <TH>Business</TH>
             <TH>Phone</TH>
             <TH>Status</TH>
+            <TH>Priority</TH>
             <TH>Touches</TH>
             <TH priority="secondary">Last contacted</TH>
             {canWrite && <TH />}
@@ -54,6 +59,16 @@ export function EntriesTable({ campaignId, rows, canWrite, listQuery }: { campai
                 ) : (
                   <Badge tone={CAMPAIGN_STATUS_TONE[e.status]}>{CAMPAIGN_STATUS_LABELS[e.status]}</Badge>
                 )}
+              </TD>
+              <TD>
+                {canWrite ? (
+                  <Select aria-label={`Priority of ${e.businessName}`} value={e.priority ?? ""} disabled={pending} className="h-8 w-36"
+                    onChange={(ev) => run(() => setCampaignPriority(campaignId, e.prospectId, ev.target.value || null))}>
+                    <option value="">—</option>
+                    {e.priority && !priorities.some((p) => p.value === e.priority) && <option value={e.priority}>{e.priority}</option>}
+                    {priorities.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+                  </Select>
+                ) : <span className="text-sm">{priorityLabel(e.priority)}</span>}
               </TD>
               <TD className="tabular-nums">{e.touchCount}</TD>
               <TD priority="secondary" className="text-sm text-muted-foreground">{e.lastContactedAt ? formatDate(e.lastContactedAt) : "Never"}</TD>

@@ -44,7 +44,9 @@ export type PicklistKey =
   // How a campaign member reached us, and what kind of activity was carried out.
   | "member_source" | "activity_log_kind"
   // People: the kinds of team, and what a hire gets besides pay.
-  | "team_type" | "hire_benefit";
+  | "team_type" | "hire_benefit"
+  // How urgent a prospect is within an outreach campaign.
+  | "prospect_priority";
 
 /**
  * A value from an open, enum-backed list. Administrators can add values in

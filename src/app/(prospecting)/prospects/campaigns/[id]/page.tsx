@@ -6,8 +6,9 @@ import { CAMPAIGN_STATUSES, CAMPAIGN_STATUS_LABELS, CHANNEL_LABELS, type Channel
 import { getProspectCampaign, listCampaignEntries, listMarketingCampaignOptions, listProspectWorkers } from "@/server/prospect-campaigns";
 import { CampaignSettings, CampaignTeam } from "./campaign-panels";
 import { LiveEntries } from "./live-entries";
+import { filterFromParams } from "@/lib/campaign-filters";
 
-type Params = { status?: string; search?: string; page?: string };
+type Params = { status?: string; search?: string; page?: string; priority?: string; contact?: string; from?: string; to?: string };
 
 export default async function ProspectCampaignPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Params> }) {
   const me = await requireUser();
@@ -15,10 +16,11 @@ export default async function ProspectCampaignPage({ params, searchParams }: { p
   const canWrite = can(me, PERMISSIONS.PROSPECT_WRITE);
   const { id } = await params;
   const q = await searchParams;
+  const filter = filterFromParams(q);
   const page = Math.max(0, Number(q.page ?? 0) || 0);
   const [campaign, entries, workers, next, marketingCampaigns] = await Promise.all([
     getProspectCampaign(id),
-    listCampaignEntries(id, { status: q.status, search: q.search }, page),
+    listCampaignEntries(id, filter, page),
     canWrite ? listProspectWorkers() : Promise.resolve([]),
     listCampaignEntries(id, { status: "new" }, 0),
     canWrite ? listMarketingCampaignOptions() : Promise.resolve([]),
@@ -65,7 +67,7 @@ export default async function ProspectCampaignPage({ params, searchParams }: { p
 
       <div className="mt-6 grid gap-6 xl:grid-cols-3">
         <Card className="xl:col-span-2">
-          <LiveEntries key={`${q.status ?? ""}`} campaignId={id} initial={entries} status={q.status ?? ""} search={q.search ?? ""} page={page} canWrite={canWrite} />
+          <LiveEntries key={`${q.status ?? ""}`} campaignId={id} initial={entries} filter={filter} page={page} canWrite={canWrite} />
         </Card>
 
         <div className="space-y-6">

@@ -7,15 +7,17 @@ import { formatDate, formatDateTime } from "@/lib/utils";
 import { AddToCalendar } from "@/components/add-to-calendar";
 import { OutreachTaskButton } from "@/components/outreach-task-dialog";
 import { TaskWhen } from "@/components/task-when";
+import { usePicklist } from "@/components/picklist";
+import { PROSPECT_PRIORITIES } from "@/lib/campaign-filters";
 import {
   ACTIVITY_LABELS, CAMPAIGN_STATUSES, CAMPAIGN_STATUS_LABELS, CHANNELS, CHANNEL_LABELS, QUICK_LOG_ACTIONS, TASK_TYPE_LABELS,
   channelAllows, type CampaignStatus, type Channel, type QuickLogAction,
 } from "@/lib/prospect-outreach";
 import {
-  addProspectNote, addProspectsToCampaign, quickLogProspect, setCampaignStatus, setProspectTaskDone, type QuickLogResult,
+  addProspectNote, addProspectsToCampaign, quickLogProspect, setCampaignPriority, setCampaignStatus, setProspectTaskDone, type QuickLogResult,
 } from "@/server/prospect-campaigns";
 
-interface Entry { campaignId: string; status: string; touchCount: number; lastContactedAt: string | null; campaign: { name: string; defaultChannel: string | null; status: string } | null }
+interface Entry { campaignId: string; status: string; priority?: string | null; touchCount: number; lastContactedAt: string | null; campaign: { name: string; defaultChannel: string | null; status: string } | null }
 interface Activity { id: string; type: string; channel: string | null; content: string | null; occurredAt: string; actor: string | null; person: { name: string; role: string | null } | null; campaign: string | null }
 interface Task { id: string; title: string; type: string; dueDate: string; priority: string; status: string; assignee: string | null; meetingAt?: string | null; durationMinutes?: number | null; dueAt?: string | null; notes?: string | null; onCalendar?: boolean; reminders?: number[] }
 
@@ -43,6 +45,9 @@ export function OutreachPanel({ prospectId, entries, campaignId, people, campaig
   // Shown at once; the save happens behind it, and a refusal puts it back.
   const [status, setStatus] = useState(entry?.status ?? "");
   useEffect(() => setStatus(entry?.status ?? ""), [entry?.status]);
+  const [priority, setPriority] = useState(entry?.priority ?? "");
+  useEffect(() => setPriority(entry?.priority ?? ""), [entry?.priority]);
+  const priorities = usePicklist("prospect_priority", { fallback: PROSPECT_PRIORITIES, current: entry?.priority ?? null });
   const fixed = (entry?.campaign?.defaultChannel ?? null) as Channel | null;
   const [channel, setChannel] = useState<Channel | "">(fixed ?? "");
   const primary = people.filter((p) => p.isPrimary);
@@ -131,6 +136,19 @@ export function OutreachPanel({ prospectId, entries, campaignId, people, campaig
               {CAMPAIGN_STATUSES.map((s) => <option key={s} value={s}>{CAMPAIGN_STATUS_LABELS[s]}</option>)}
             </Select>
           ) : <Badge tone="info">{CAMPAIGN_STATUS_LABELS[status as CampaignStatus]}</Badge>}
+          <span className="text-muted-foreground">Priority</span>
+          {canWrite ? (
+            <Select aria-label="Priority in this campaign" value={priority} className="h-8 w-40"
+              onChange={(e) => {
+                const next = e.target.value;
+                setPriority(next);
+                setError(null);
+                start(async () => { const r = await setCampaignPriority(entry.campaignId, prospectId, next || null); if (r.ok) reload(); else { setPriority(entry.priority ?? ""); setError(r.error); } });
+              }}>
+              <option value="">No priority</option>
+              {priorities.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+            </Select>
+          ) : <Badge>{priorities.find((p) => p.value === priority)?.label ?? "No priority"}</Badge>}
           <span className="text-muted-foreground">{entry.touchCount} touch{entry.touchCount === 1 ? "" : "es"} · last {entry.lastContactedAt ? formatDateTime(entry.lastContactedAt) : "never"}</span>
         </div>
 

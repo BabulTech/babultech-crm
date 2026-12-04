@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { filterArgs, type CampaignListFilter } from "@/lib/campaign-filters";
 import { supabaseAdmin, supabaseServer } from "@/lib/supabase";
 import { PERMISSIONS, authorize, requireUser, can } from "@/lib/authz";
 import { describeInvalid } from "@/lib/form-errors";
@@ -154,19 +155,19 @@ export async function listProspectWorkers() {
 
 export interface CampaignEntryRow {
   id: string; prospectId: string; businessName: string; region: string | null; icpTier: string | null; phone: string | null;
-  status: CampaignStatus; touchCount: number; lastContactedAt: string | null; assignedTo: string | null;
+  status: CampaignStatus; touchCount: number; lastContactedAt: string | null; assignedTo: string | null; priority: string | null;
 }
 
-export async function listCampaignEntries(campaignId: string, filters: { status?: string; search?: string }, page = 0): Promise<{ rows: CampaignEntryRow[]; total: number }> {
+export async function listCampaignEntries(campaignId: string, filters: CampaignListFilter, page = 0): Promise<{ rows: CampaignEntryRow[]; total: number }> {
   await requireRead();
   const db = await supabaseServer();
-  const select = "id, \"prospectId\", status, \"touchCount\", \"lastContactedAt\", assignee:app_user!prospect_campaign_entry_assignedUserId_fkey ( fullName ), prospect:prospect!inner ( \"businessName\", region, \"icpTier\", phones:prospect_phone ( phone, \"isPrimary\" ) )";
+  const select = "id, \"prospectId\", status, priority, \"touchCount\", \"lastContactedAt\", assignee:app_user!prospect_campaign_entry_assignedUserId_fkey ( fullName ), prospect:prospect!inner ( \"businessName\", region, \"icpTier\", phones:prospect_phone ( phone, \"isPrimary\" ) )";
   let data: Record<string, unknown>[] | null;
   let total: number;
   {
     // Every field, A–Z by business name (prospect_campaign_search), then the details.
     const { data: hits, error } = await db.rpc("prospect_campaign_search", {
-      p_campaign: campaignId, p_status: filters.status || null, p_search: filters.search?.trim() || null,
+      p_campaign: campaignId, ...filterArgs(filters),
       p_offset: page * ENTRY_PAGE, p_limit: ENTRY_PAGE,
     });
     if (error) throw new Error(`Could not load the campaign's prospects: ${error.message}`);
@@ -187,7 +188,7 @@ export async function listCampaignEntries(campaignId: string, filters: { status?
       return {
         id: e.id, prospectId: e.prospectId, businessName: p?.businessName ?? "", region: p?.region ?? null, icpTier: p?.icpTier ?? null,
         phone: (p?.phones ?? []).sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary))[0]?.phone ?? null,
-        status: e.status as CampaignStatus, touchCount: e.touchCount, lastContactedAt: e.lastContactedAt,
+        status: e.status as CampaignStatus, touchCount: e.touchCount, lastContactedAt: e.lastContactedAt, priority: e.priority ?? null,
         assignedTo: (one(e.assignee) as { fullName?: string } | null)?.fullName ?? null,
       };
     }),
@@ -198,10 +199,10 @@ export async function listCampaignEntries(campaignId: string, filters: { status?
  * Where a prospect sits in a campaign list (status and search as the list had
  * them, A–Z), with the prospects before and after it.
  */
-export async function getCampaignNeighbors(campaignId: string, status: string | null, search: string | null, prospectId: string): Promise<{ position: number | null; total: number; prev: string | null; next: string | null }> {
+export async function getCampaignNeighbors(campaignId: string, filter: CampaignListFilter, prospectId: string): Promise<{ position: number | null; total: number; prev: string | null; next: string | null }> {
   await requireRead();
   const db = await supabaseServer();
-  const { data } = await db.rpc("prospect_campaign_neighbors", { p_campaign: campaignId, p_status: status || null, p_search: search?.trim() || null, p_prospect: prospectId });
+  const { data } = await db.rpc("prospect_campaign_neighbors", { p_campaign: campaignId, ...filterArgs(filter), p_prospect: prospectId });
   const d = (data ?? {}) as { position?: number | null; total?: number; prev?: string | null; next?: string | null };
   return { position: d.position ?? null, total: Number(d.total ?? 0), prev: d.prev ?? null, next: d.next ?? null };
 }
@@ -267,6 +268,23 @@ export async function setCampaignStatus(campaignId: string, prospectId: string, 
   if (error) return { ok: false, error: error.message };
   await db.from("prospect_activity").insert({ prospectId, campaignId, type: "STATUS_CHANGED", content: note ? `${entry.status} → ${status}: ${note}` : `${entry.status} → ${status}`, actorId: auth.user.id });
   revalidatePath(`/prospects/${prospectId}`);
+  return { ok: true, data: undefined };
+}
+
+/** Sets (or clears) a prospect's priority in a campaign. Values come from Settings → Prospect priority. */
+export async function setCampaignPriority(campaignId: string, prospectId: string, priority: string | null): Promise<ActionResult> {
+  const auth = await authorize(PERMISSIONS.PROSPECT_WRITE);
+  if (!auth.ok) return auth;
+  const value = priority?.trim() || null;
+  if (value && !/^[A-Z0-9_]{1,100}$/.test(value)) return { ok: false, error: "Priority: choose one of the options." };
+  const db = await supabaseServer();
+  const { data: entry } = await db.from("prospect_campaign_entry").select("id, priority").eq("campaignId", campaignId).eq("prospectId", prospectId).maybeSingle();
+  if (!entry) return { ok: false, error: "This prospect is not in that campaign." };
+  if ((entry.priority ?? null) === value) return { ok: true, data: undefined };
+  const { error } = await db.from("prospect_campaign_entry").update({ priority: value, updatedAt: new Date().toISOString() }).eq("id", entry.id);
+  if (error) return { ok: false, error: /row-level security/i.test(error.message) ? "You are not on this campaign's team." : error.message };
+  revalidatePath(`/prospects/${prospectId}`);
+  revalidatePath(`/prospects/campaigns/${campaignId}`);
   return { ok: true, data: undefined };
 }
 
@@ -397,7 +415,7 @@ export async function getProspectOutreach(prospectId: string) {
   await requireRead();
   const db = await supabaseServer();
   const [entries, activities, tasks] = await Promise.all([
-    db.from("prospect_campaign_entry").select("id, \"campaignId\", status, \"touchCount\", \"lastContactedAt\", campaign:prospect_campaign ( name, \"defaultChannel\", \"followupDays\", status )").eq("prospectId", prospectId),
+    db.from("prospect_campaign_entry").select("id, \"campaignId\", status, priority, \"touchCount\", \"lastContactedAt\", campaign:prospect_campaign ( name, \"defaultChannel\", \"followupDays\", status )").eq("prospectId", prospectId),
     db.from("prospect_activity").select("id, type, channel, content, \"occurredAt\", \"campaignId\", actor:app_user ( fullName ), person:prospect_person ( name, role ), campaign:prospect_campaign ( name )").eq("prospectId", prospectId).order("occurredAt", { ascending: false }).limit(200),
     db.from("prospect_task").select("id, title, type, \"dueDate\", priority, status, \"campaignId\", \"meetingAt\", \"durationMinutes\", \"dueAt\", notes, \"onCalendar\", reminders:prospect_task_reminder ( \"offsetMinutes\", channel ), assignee:app_user!prospect_task_assignedTo_fkey ( fullName )").eq("prospectId", prospectId).order("status").order("dueDate").limit(100),
   ]);
