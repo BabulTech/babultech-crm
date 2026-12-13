@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { Bell, CalendarPlus, ChevronLeft, ChevronRight, Clock, Mail, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { Alert, Badge, Button, Field, Input, Select, Textarea } from "@/components/ui";
 import { FormDialog } from "@/components/form-dialog";
@@ -13,8 +13,9 @@ import {
   type OutreachTaskForm, type ReminderChannel, type TaskReminderInput,
 } from "@/server/outreach-tasks";
 
-const SLOT_START = 7 * 60;
-const SLOT_END = 22 * 60;
+// Any time of day, every 30 minutes.
+const SLOT_START = 0;
+const SLOT_END = 24 * 60;
 const PRESETS = [0, 10, 30, 60, 1440, 2880];
 const DEFAULT_REMINDERS: TaskReminderInput[] = [{ offsetMinutes: 30, channel: "BOTH" }];
 
@@ -53,6 +54,17 @@ export function OutreachTaskButton({
   const [date, setDate] = useState<string | null>(null);
   const [minutes, setMinutes] = useState<number | null>(null);
   const [allDay, setAllDay] = useState(false);
+  // 24 hours of slots: open the list at the chosen time, else 9 am or the next one still ahead today.
+  const slotList = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!slotList.current || !date || !form) return;
+    const isToday = date === dayKeyIn(new Date(), form.timeZone);
+    const next = isToday ? Math.ceil((minutesNow(form.timeZone) + 1) / 30) * 30 : 9 * 60;
+    const target = minutes ?? Math.min(next, SLOT_END - 30);
+    const el = slotList.current.querySelector<HTMLElement>(`[data-min="${target}"]`);
+    if (el) slotList.current.scrollTop = el.offsetTop;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [date, allDay, form?.timeZone]);
   const [title, setTitle] = useState("");
   const [type, setType] = useState("call_lead");
   const [priority, setPriority] = useState("medium");
@@ -133,11 +145,11 @@ export function OutreachTaskButton({
                     </label>
                   </div>
                   {!allDay && (
-                    <div className="grid max-h-48 grid-cols-3 gap-1.5 overflow-y-auto sm:grid-cols-6">
+                    <div ref={slotList} className="relative grid max-h-48 grid-cols-3 gap-1.5 overflow-y-auto sm:grid-cols-6">
                       {Array.from({ length: (SLOT_END - SLOT_START) / 30 }, (_, i) => SLOT_START + i * 30).map((m) => {
                         const past = date === dayKeyIn(new Date(), form.timeZone) && m <= minutesNow(form.timeZone);
                         return (
-                          <button key={m} type="button" disabled={past} onClick={() => setMinutes(m)}
+                          <button key={m} data-min={m} type="button" disabled={past} onClick={() => setMinutes(m)}
                             className={cn("rounded-md border px-2 py-1.5 text-sm", past && "cursor-not-allowed opacity-40",
                               minutes === m ? "border-primary bg-primary text-primary-foreground" : !past && "hover:border-primary hover:text-primary")}>
                             {slotLabel(m)}
