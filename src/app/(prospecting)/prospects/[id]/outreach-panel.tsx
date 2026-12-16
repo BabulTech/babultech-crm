@@ -8,6 +8,7 @@ import { AddToCalendar } from "@/components/add-to-calendar";
 import { OutreachTaskButton } from "@/components/outreach-task-dialog";
 import { TaskWhen } from "@/components/task-when";
 import { ColoredBadge, ColoredSelect, useCampaignStatuses, usePriorities } from "@/components/colored-choice";
+import { ConversationNotesFields, EMPTY_NOTES, LostReasonDialog, NotesView, hasNotes, type ConversationNotes } from "@/components/conversation-notes";
 import {
   ACTIVITY_LABELS, CAMPAIGN_STATUS_LABELS, CHANNELS, CHANNEL_LABELS, QUICK_LOG_ACTIONS, TASK_TYPE_LABELS,
   channelAllows, type Channel, type QuickLogAction,
@@ -17,8 +18,13 @@ import {
 } from "@/server/prospect-campaigns";
 
 interface Entry { campaignId: string; status: string; priority?: string | null; touchCount: number; lastContactedAt: string | null; campaign: { name: string; defaultChannel: string | null; status: string } | null }
-interface Activity { id: string; type: string; channel: string | null; content: string | null; occurredAt: string; actor: string | null; person: { name: string; role: string | null } | null; campaign: string | null }
+interface Activity { id: string; type: string; channel: string | null; content: string | null; topics?: string[]; needs?: string | null; objections?: string | null; nextStep?: string | null; sentiment?: string | null; lostReason?: string | null; lesson?: string | null; occurredAt: string; actor: string | null; person: { name: string; role: string | null } | null; campaign: string | null }
 interface Task { id: string; title: string; type: string; dueDate: string; priority: string; status: string; assignee: string | null; meetingAt?: string | null; durationMinutes?: number | null; dueAt?: string | null; notes?: string | null; onCalendar?: boolean; reminders?: number[] }
+
+/** Touches that are a real conversation: the notes open for them. */
+const NOTE_ACTIONS: QuickLogAction[] = ["CALL_CONNECTED", "EMAIL_REPLY", "MEETING_BOOKED"];
+/** Statuses that ask why first. */
+const LOST = ["lost", "no_fit"];
 
 /** Fetches the page's data again in place: no reload, nothing flashes. */
 function useReload() {
@@ -59,6 +65,12 @@ export function OutreachPanel({ prospectId, entries, campaignId, people, campaig
   const [booking, setBooking] = useState(false);
   const [meetingAt, setMeetingAt] = useState("");
   const [minutes, setMinutes] = useState("30");
+  // What was discussed: asked for on a real conversation, offered on any touch.
+  const [notes, setNotes] = useState<ConversationNotes>(EMPTY_NOTES);
+  const [showNotes, setShowNotes] = useState(false);
+  const [askNotesFor, setAskNotesFor] = useState<QuickLogAction | null>(null);
+  // Lost / No fit asks why first.
+  const [lostAsk, setLostAsk] = useState<string | null>(null);
 
   const switchCampaign = (id: string) => {
     const url = new URL(window.location.href);
@@ -68,17 +80,23 @@ export function OutreachPanel({ prospectId, entries, campaignId, people, campaig
 
   function log(action: QuickLogAction) {
     if (!entry) return;
-    if (action === "MEETING_BOOKED" && !booking) { setBooking(true); return; }
+    if (action === "MEETING_BOOKED" && !booking) { setBooking(true); setShowNotes(true); return; }
     if (action === "MEETING_BOOKED" && !meetingAt) { setError("Meeting time: choose a date and time."); return; }
+    // A conversation: open the notes once, so what was said is not lost.
+    if (NOTE_ACTIONS.includes(action) && !showNotes) { setShowNotes(true); setAskNotesFor(action); return; }
     setError(null);
     start(async () => {
       const r = await quickLogProspect({
         prospectId, campaignId: entry.campaignId, action, channel: (fixed ?? channel) || null, personId: personId || null, note,
         // The browser reads the box in the person's own time zone.
         ...(action === "MEETING_BOOKED" ? { meetingAt: new Date(meetingAt).toISOString(), durationMinutes: Number(minutes) } : {}),
+        ...(showNotes && hasNotes(notes) ? { topics: notes.topics, needs: notes.needs, objections: notes.objections, nextStep: notes.nextStep, sentiment: notes.sentiment } : {}),
       });
       if (!r.ok) { setError(r.error); return; }
       setNote("");
+      setNotes(EMPTY_NOTES);
+      setShowNotes(false);
+      setAskNotesFor(null);
       setBooking(false);
       setResult({ ...r.data, action });
     });
@@ -128,8 +146,9 @@ export function OutreachPanel({ prospectId, entries, campaignId, people, campaig
           {canWrite ? (
             <ColoredSelect aria-label="Status in this campaign" value={status} className="w-56" options={statuses}
               onChange={(next) => {
-                setStatus(next);
                 setError(null);
+                if (LOST.includes(next)) { setLostAsk(next); return; }
+                setStatus(next);
                 start(async () => { const r = await setCampaignStatus(entry.campaignId, prospectId, next); if (r.ok) reload(); else { setStatus(entry.status); setError(r.error); } });
               }}            />
           ) : <ColoredBadge option={statuses.find((s) => s.value === status)} />}
@@ -186,6 +205,16 @@ export function OutreachPanel({ prospectId, entries, campaignId, people, campaig
               </Field>
             </div>
             <Textarea aria-label="Note" rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="What happened, in a line (optional)" />
+            {showNotes ? (
+              <>
+                {askNotesFor && (
+                  <Alert tone="info">Note what was discussed, then press <strong>{ACTIVITY_LABELS[askNotesFor]}</strong> again. Everything here is optional.</Alert>
+                )}
+                <ConversationNotesFields value={notes} onChange={setNotes} />
+              </>
+            ) : (
+              <button type="button" className="text-sm text-primary hover:underline" onClick={() => setShowNotes(true)}>+ Add what was discussed</button>
+            )}
             {booking && (
               <div className="flex flex-wrap items-end gap-3 rounded-md border border-dashed bg-background p-3">
                 <Field label="Meeting on" required>
@@ -209,6 +238,14 @@ export function OutreachPanel({ prospectId, entries, campaignId, people, campaig
             </div>
           </div>
         )}
+        <LostReasonDialog open={!!lostAsk} statusLabel={statuses.find((s) => s.value === lostAsk)?.label ?? "lost"} pending={pending}
+          onCancel={() => setLostAsk(null)}
+          onConfirm={(lost) => {
+            const next = lostAsk!;
+            setLostAsk(null);
+            setStatus(next);
+            start(async () => { const r = await setCampaignStatus(entry.campaignId, prospectId, next, null, lost); if (r.ok) reload(); else { setStatus(entry.status); setError(r.error); } });
+          }} />
       </CardContent>
     </Card>
   );
@@ -242,6 +279,7 @@ export function OutreachHistory({ prospectId, campaignId, activities, canWrite }
                   {a.person && <span className="text-muted-foreground"> · {a.person.name}{a.person.role ? ` (${a.person.role})` : ""}</span>}
                 </p>
                 {a.content && <p className="mt-0.5 whitespace-pre-wrap">{a.type === "STATUS_CHANGED" ? a.content.replace(/^([a-z0-9_]+) → ([a-z0-9_]+)/, (_, from: string, to: string) => `${statuses.find((s) => s.value === from)?.label ?? from} → ${statuses.find((s) => s.value === to)?.label ?? to}`) : a.content}</p>}
+                <NotesView n={a} />
                 <p className="mt-0.5 text-xs text-muted-foreground">{[a.actor, formatDateTime(a.occurredAt), a.campaign].filter(Boolean).join(" · ")}</p>
               </li>
             ))}

@@ -50,7 +50,9 @@ export type PicklistKey =
   // People: the kinds of team, and what a hire gets besides pay.
   | "team_type" | "hire_benefit"
   // How urgent a prospect is within an outreach campaign.
-  | "prospect_priority" | "prospect_campaign_status";
+  | "prospect_priority" | "prospect_campaign_status"
+  // What was discussed on a touch, and why a prospect was lost.
+  | "outreach_topic" | "lost_reason";
 
 /**
  * A value from an open, enum-backed list. Administrators can add values in

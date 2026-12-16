@@ -256,7 +256,10 @@ export async function assignCampaignEntries(entryIds: string[], userId: string |
 }
 
 /** Moves a prospect to another status in a campaign, and records the change. */
-export async function setCampaignStatus(campaignId: string, prospectId: string, status: string, note?: string | null): Promise<ActionResult> {
+/** Statuses that ask why: the prospect was lost, or was no fit. */
+const LOST_STATUSES = ["lost", "no_fit"];
+
+export async function setCampaignStatus(campaignId: string, prospectId: string, status: string, note?: string | null, lost?: { reason: string; lesson?: string | null } | null): Promise<ActionResult> {
   const auth = await authorize(PERMISSIONS.PROSPECT_WRITE);
   if (!auth.ok) return auth;
   // Any status in Settings → Prospect campaign status; the database checks the list.
@@ -265,9 +268,20 @@ export async function setCampaignStatus(campaignId: string, prospectId: string, 
   const { data: entry } = await db.from("prospect_campaign_entry").select("id, status").eq("campaignId", campaignId).eq("prospectId", prospectId).maybeSingle();
   if (!entry) return { ok: false, error: "This prospect is not in that campaign." };
   if (entry.status === status) return { ok: true, data: undefined };
-  const { error } = await db.from("prospect_campaign_entry").update({ status, updatedAt: new Date().toISOString() }).eq("id", entry.id);
+  const isLost = LOST_STATUSES.includes(status);
+  const reason = lost?.reason?.trim().slice(0, 100) || null;
+  const lesson = lost?.lesson?.trim().slice(0, 4000) || null;
+  if (isLost && !reason) return { ok: false, error: "Choose why this prospect was lost." };
+  const { error } = await db.from("prospect_campaign_entry").update({
+    status, updatedAt: new Date().toISOString(),
+    ...(isLost ? { lostReason: reason, lostLesson: lesson } : { lostReason: null, lostLesson: null }),
+  }).eq("id", entry.id);
   if (error) return { ok: false, error: error.message };
-  await db.from("prospect_activity").insert({ prospectId, campaignId, type: "STATUS_CHANGED", content: note ? `${entry.status} → ${status}: ${note}` : `${entry.status} → ${status}`, actorId: auth.user.id });
+  await db.from("prospect_activity").insert({
+    prospectId, campaignId, type: "STATUS_CHANGED", actorId: auth.user.id,
+    content: note ? `${entry.status} → ${status}: ${note}` : `${entry.status} → ${status}`,
+    ...(isLost ? { lostReason: reason, lesson } : {}),
+  });
   revalidatePath(`/prospects/${prospectId}`);
   return { ok: true, data: undefined };
 }
@@ -303,6 +317,12 @@ const quickLogSchema = z.object({
   /** For a booked meeting: when it is, as an ISO time, and for how long. */
   meetingAt: z.string().datetime({ message: "Meeting time: choose a date and time." }).optional().nullable(),
   durationMinutes: z.coerce.number().int().min(5).max(600).optional().nullable(),
+  /** Conversation notes: what was discussed, their needs, objections, the next step, the mood. */
+  topics: z.array(z.string().trim().min(1).max(100)).max(30).optional(),
+  needs: z.string().max(4000).optional().nullable(),
+  objections: z.string().max(4000).optional().nullable(),
+  nextStep: z.string().max(1000).optional().nullable(),
+  sentiment: z.enum(["POSITIVE", "NEUTRAL", "NEGATIVE"]).optional().nullable().or(z.literal("").transform(() => null)),
 });
 
 /** A booked meeting, ready for "Add to calendar". */
@@ -364,6 +384,11 @@ export async function quickLogProspect(input: z.input<typeof quickLogSchema>): P
   const now = new Date();
   const { error } = await db.from("prospect_activity").insert({
     prospectId, campaignId, type: action, channel, personId: personId || null, occurredAt: now.toISOString(), actorId: auth.user.id,
+    topics: [...new Set(parsed.data.topics ?? [])],
+    needs: parsed.data.needs?.trim() || null,
+    objections: parsed.data.objections?.trim() || null,
+    nextStep: parsed.data.nextStep?.trim() || null,
+    sentiment: parsed.data.sentiment || null,
     content: [
       meetingAt ? `For ${new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Karachi", dateStyle: "medium", timeStyle: "short" }).format(new Date(meetingAt))} (Pakistan time), ${durationMinutes ?? 30} minutes` : null,
       note?.trim() || null,
@@ -417,13 +442,15 @@ export async function getProspectOutreach(prospectId: string) {
   const db = await supabaseServer();
   const [entries, activities, tasks] = await Promise.all([
     db.from("prospect_campaign_entry").select("id, \"campaignId\", status, priority, \"touchCount\", \"lastContactedAt\", campaign:prospect_campaign ( name, \"defaultChannel\", \"followupDays\", status )").eq("prospectId", prospectId),
-    db.from("prospect_activity").select("id, type, channel, content, \"occurredAt\", \"campaignId\", actor:app_user ( fullName ), person:prospect_person ( name, role ), campaign:prospect_campaign ( name )").eq("prospectId", prospectId).order("occurredAt", { ascending: false }).limit(200),
+    db.from("prospect_activity").select("id, type, channel, content, topics, needs, objections, \"nextStep\", sentiment, \"lostReason\", lesson, \"occurredAt\", \"campaignId\", actor:app_user ( fullName ), person:prospect_person ( name, role ), campaign:prospect_campaign ( name )").eq("prospectId", prospectId).order("occurredAt", { ascending: false }).limit(200),
     db.from("prospect_task").select("id, title, type, \"dueDate\", priority, status, \"campaignId\", \"meetingAt\", \"durationMinutes\", \"dueAt\", notes, \"onCalendar\", reminders:prospect_task_reminder ( \"offsetMinutes\", channel ), assignee:app_user!prospect_task_assignedTo_fkey ( fullName )").eq("prospectId", prospectId).order("status").order("dueDate").limit(100),
   ]);
   return {
     entries: (entries.data ?? []).map((e) => ({ ...e, campaign: one(e.campaign) as { name: string; defaultChannel: string | null; followupDays: number; status: string } | null })),
     activities: (activities.data ?? []).map((a) => ({
       id: a.id, type: a.type, channel: a.channel, content: a.content, occurredAt: a.occurredAt, campaignId: a.campaignId,
+      topics: (a.topics ?? []) as string[], needs: a.needs ?? null, objections: a.objections ?? null, nextStep: a.nextStep ?? null,
+      sentiment: a.sentiment ?? null, lostReason: a.lostReason ?? null, lesson: a.lesson ?? null,
       actor: (one(a.actor) as { fullName?: string } | null)?.fullName ?? null,
       person: one(a.person) as { name: string; role: string | null } | null,
       campaign: (one(a.campaign) as { name?: string } | null)?.name ?? null,

@@ -6,6 +6,7 @@ import { useState, useTransition } from "react";
 import { Alert, Badge, Button, Card, CardContent, CardHeader, CardTitle, Select, Table, THead, TBody, TR, TH, TD } from "@/components/ui";
 import { formatDate } from "@/lib/utils";
 import { ColoredBadge, ColoredSelect, useCampaignStatuses, usePriorities } from "@/components/colored-choice";
+import { LostReasonDialog } from "@/components/conversation-notes";
 import { removeCampaignEntry, setCampaignPriority, setCampaignStatus, setProspectCampaignMember, type CampaignEntryRow } from "@/server/prospect-campaigns";
 import { CampaignForm, type CampaignValues, type MarketingCampaignOption } from "../campaign-form";
 
@@ -15,6 +16,8 @@ export function EntriesTable({ campaignId, rows, canWrite, listQuery }: { campai
   const [error, setError] = useState<string | null>(null);
   const priorities = usePriorities();
   const statuses = useCampaignStatuses();
+  // Lost / No fit asks why first.
+  const [lostAsk, setLostAsk] = useState<{ prospectId: string; businessName: string; status: string } | null>(null);
   const withCurrent = (list: typeof statuses, v: string | null) => (v && !list.some((o) => o.value === v) ? [{ value: v, label: v, color: null }, ...list] : list);
   const run = (action: () => Promise<{ ok: boolean; error?: string }>) => start(async () => {
     const r = await action();
@@ -51,7 +54,7 @@ export function EntriesTable({ campaignId, rows, canWrite, listQuery }: { campai
               <TD>
                 {canWrite ? (
                   <ColoredSelect aria-label={`Status of ${e.businessName}`} value={e.status} disabled={pending} className="w-44"
-                    options={withCurrent(statuses, e.status)} onChange={(v) => run(() => setCampaignStatus(campaignId, e.prospectId, v))} />
+                    options={withCurrent(statuses, e.status)} onChange={(v) => (["lost", "no_fit"].includes(v) ? setLostAsk({ prospectId: e.prospectId, businessName: e.businessName, status: v }) : run(() => setCampaignStatus(campaignId, e.prospectId, v)))} />
                 ) : (
                   <ColoredBadge option={statuses.find((s) => s.value === e.status)} fallback={e.status} />
                 )}
@@ -80,6 +83,10 @@ export function EntriesTable({ campaignId, rows, canWrite, listQuery }: { campai
           ))}
         </TBody>
       </Table>
+      <LostReasonDialog open={!!lostAsk} businessName={lostAsk?.businessName} pending={pending}
+        statusLabel={statuses.find((s) => s.value === lostAsk?.status)?.label ?? "lost"}
+        onCancel={() => setLostAsk(null)}
+        onConfirm={(lost) => { const a = lostAsk!; setLostAsk(null); run(() => setCampaignStatus(campaignId, a.prospectId, a.status, null, lost)); }} />
     </>
   );
 }

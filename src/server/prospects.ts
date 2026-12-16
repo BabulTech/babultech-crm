@@ -209,6 +209,7 @@ export async function getProspect(id: string) {
   const { data, error } = await db
     .from("prospect")
     .select(`*, dataset:prospect_dataset ( id, name ), owner:app_user!prospect_ownerUserId_fkey ( id, fullName ),
+      keyPointsBy:app_user!prospect_keyPointsUpdatedById_fkey ( fullName ),
       qualifiedLead:lead ( id, leadNumber, firstName, lastName ),
       phones:prospect_phone ( id, phone, label, "phoneClass", "phoneType", "isPrimary" ),
       emails:prospect_email ( id, email, "isPrimary" ),

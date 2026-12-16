@@ -15,6 +15,8 @@ import { getPicklistMap } from "@/server/picklists";
 import { ContactPoints, PeoplePanel, ProspectEditor, TagEditor } from "./prospect-panels";
 import { OutreachHistory, OutreachPanel, ProspectTasks } from "./outreach-panel";
 import { QualifyButton } from "./qualify-button";
+import { KeyPointsCard } from "./key-points";
+import { Sparkles } from "lucide-react";
 import { getCampaignNeighbors, getProspectOutreach, listProspectCampaigns, listProspectWorkers } from "@/server/prospect-campaigns";
 
 export default async function ProspectPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string | undefined>> }) {
@@ -80,6 +82,7 @@ export default async function ProspectPage({ params, searchParams }: { params: P
         )}
         {prevHref && <Button asChild variant="outline"><Link href={prevHref} prefetch>◀ Previous Prospect</Link></Button>}
         {nextHref && <Button asChild><Link href={nextHref} prefetch>Next Prospect ▶</Link></Button>}
+        <Button asChild variant="outline"><Link href={`/prospects/summary${p.industry ? `?industry=${encodeURIComponent(p.industry)}` : ""}`}><Sparkles className="h-4 w-4" /> Summary</Link></Button>
         {!isPartner && <BookMeetingButton entityType="Prospect" entityId={p.id} />}
         {!isPartner && <FavoriteControl entityType="Prospect" entityId={p.id} label={p.businessName} />}
         <Badge tone={p.status === "QUALIFIED" ? "success" : p.status === "ARCHIVED" ? "neutral" : "info"}>{PROSPECT_STATUS_LABELS[p.status] ?? p.status}</Badge>
@@ -95,6 +98,8 @@ export default async function ProspectPage({ params, searchParams }: { params: P
       {/* Keyed by prospect, so Next Prospect starts with a clean form. */}
       <div key={p.id} className="grid gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">
+          <KeyPointsCard prospectId={p.id} value={(p.keyPoints ?? {}) as Record<string, string>} updatedAt={p.keyPointsUpdatedAt ?? null}
+            updatedBy={((Array.isArray(p.keyPointsBy) ? p.keyPointsBy[0] : p.keyPointsBy) as { fullName?: string } | null)?.fullName ?? null} canWrite={canWrite} />
           <OutreachPanel
             prospectId={p.id}
             entries={outreach.entries as never}
