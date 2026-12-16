@@ -1,7 +1,9 @@
 "use server";
 
 import Anthropic from "@anthropic-ai/sdk";
-import { supabaseServer } from "@/lib/supabase";
+import { supabaseAdmin, supabaseServer } from "@/lib/supabase";
+import { aiCost, aiModel, DEFAULT_AI_MODEL, type AiFeature } from "@/lib/ai-models";
+import { loadAiSettings, monthSpendUsd } from "@/lib/ai-runtime";
 import { PERMISSIONS, can, requireUser } from "@/lib/authz";
 import { getLearningSummary, type LearningFilter, type LearningNote, type LearningSummary } from "./prospect-learning";
 import type { ActionResult } from "./partners";
@@ -11,8 +13,6 @@ import type { ActionResult } from "./partners";
  * key points and lost reasons. Only business names and what agents wrote are
  * sent: no phone numbers or email addresses.
  */
-
-const MODEL = "claude-opus-5-5";
 
 const SYSTEM = `You help sales agents at a software company prepare for calls with prospects (small businesses).
 You are given notes that agents wrote after calls, replies and meetings: topics discussed, the prospect's needs,
@@ -61,30 +61,63 @@ function describe(s: LearningSummary) {
   return lines.join("\n");
 }
 
-async function ask(prompt: string): Promise<ActionResult<{ text: string }>> {
+/** Before a call: is the feature on, and is the month's limit reached? */
+async function gate(feature: AiFeature): Promise<{ ok: true; model: string } | { ok: false; error: string }> {
+  const s = await loadAiSettings();
+  const on = feature === "summary" ? s.summaryEnabled : s.briefEnabled;
+  if (!on) return { ok: false, error: "This AI feature is switched off. An administrator can turn it on in Settings → AI." };
+  if (s.monthlyLimitUsd !== null && (await monthSpendUsd()) >= s.monthlyLimitUsd) {
+    return { ok: false, error: "This month's AI spending limit has been reached. An administrator can raise it in Settings → AI." };
+  }
+  const chosen = feature === "summary" ? s.summaryModel : s.briefModel;
+  return { ok: true, model: aiModel(chosen) ? chosen : DEFAULT_AI_MODEL };
+}
+
+/** Every call is logged with its tokens and estimated cost, for Settings → AI. */
+async function logUsage(entry: { userId: string; feature: AiFeature; model: string; usage?: { input_tokens?: number | null; output_tokens?: number | null; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null } | null; ms: number; error?: string | null }) {
+  const u = entry.usage ?? {};
+  const t = { input: u.input_tokens ?? 0, output: u.output_tokens ?? 0, cacheRead: u.cache_read_input_tokens ?? 0, cacheWrite: u.cache_creation_input_tokens ?? 0 };
+  await supabaseAdmin().from("ai_usage").insert({
+    userId: entry.userId, feature: entry.feature, model: entry.model,
+    inputTokens: t.input, outputTokens: t.output, cacheReadTokens: t.cacheRead, cacheWriteTokens: t.cacheWrite,
+    costUsd: aiCost(entry.model, t), durationMs: entry.ms, success: !entry.error, error: entry.error ?? null,
+  });
+}
+
+async function ask(feature: AiFeature, userId: string, prompt: string): Promise<ActionResult<{ text: string }>> {
   const c = client();
   if (!c) return { ok: false, error: "The AI summary is not set up on this server (ANTHROPIC_API_KEY)." };
+  const g = await gate(feature);
+  if (!g.ok) return g;
+  const model = g.model;
+  const started = Date.now();
   try {
-    // Streamed so a long answer does not hit a request timeout. Server-side
-    // fallbacks: if the model declines, the API retries on a fallback model.
+    // Streamed so a long answer does not hit a request timeout. Sonnet and Opus
+    // get server-side fallbacks (a declined request is retried on another
+    // model); Haiku has none.
+    const fallback = aiModel(model)?.fallback ?? false;
     const message = await c.beta.messages.stream({
-      model: MODEL,
+      model,
       max_tokens: 16000,
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
+      ...(fallback ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {}),
       output_config: { effort: "medium" },
       system: SYSTEM,
       messages: [{ role: "user", content: prompt }],
     }).finalMessage();
-    if (message.stop_reason === "refusal") return { ok: false, error: "The AI could not write this summary. Try fewer prospects or different filters." };
+    const refused = message.stop_reason === "refusal";
     const text = message.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n").trim();
+    const error = refused ? "Declined by the model" : !text ? "Empty answer" : null;
+    await logUsage({ userId, feature, model: message.model || model, usage: message.usage, ms: Date.now() - started, error });
+    if (refused) return { ok: false, error: "The AI could not write this summary. Try fewer prospects or different filters." };
     if (!text) return { ok: false, error: "The AI returned an empty summary. Please try again." };
     return { ok: true, data: { text } };
   } catch (err) {
-    if (err instanceof Anthropic.AuthenticationError) return { ok: false, error: "The AI key was refused. Check ANTHROPIC_API_KEY in Vercel." };
-    if (err instanceof Anthropic.RateLimitError) return { ok: false, error: "The AI is busy right now. Please try again in a minute." };
-    if (err instanceof Anthropic.APIError) return { ok: false, error: `The AI service returned an error (${err.status ?? "unknown"}). Please try again.` };
-    return { ok: false, error: "Could not reach the AI service. Please try again." };
+    const message = err instanceof Anthropic.AuthenticationError ? "The AI key was refused. Check ANTHROPIC_API_KEY in Vercel."
+      : err instanceof Anthropic.RateLimitError ? "The AI is busy right now. Please try again in a minute."
+      : err instanceof Anthropic.APIError ? `The AI service returned an error (${err.status ?? "unknown"}). Please try again.`
+      : "Could not reach the AI service. Please try again.";
+    await logUsage({ userId, feature, model, ms: Date.now() - started, error: message }).catch(() => undefined);
+    return { ok: false, error: message };
   }
 }
 
@@ -96,7 +129,7 @@ export async function aiLearningSummary(filter: LearningFilter): Promise<ActionR
   if (!s.prospects.some((p) => p.notes.length || p.lostReason || Object.values(p.keyPoints ?? {}).some(Boolean))) {
     return { ok: false, error: "These prospects have no notes, key points or lost reasons yet, so there is nothing to summarise." };
   }
-  return ask(`Here are our outreach notes for a group of prospects.
+  return ask("summary", me.id, `Here are our outreach notes for a group of prospects.
 
 ${describe(s)}
 
@@ -130,7 +163,7 @@ export async function aiBriefProspect(prospectId: string): Promise<ActionResult<
   const similar = p.industry ? await getLearningSummary({ scope: "all", industry: p.industry }) : null;
   const others = similar ? { ...similar, prospects: similar.prospects.filter((x) => x.prospectId !== prospectId).slice(0, 40) } : null;
 
-  return ask(`I am about to contact this prospect.
+  return ask("brief", me.id, `I am about to contact this prospect.
 
 Business: ${p.businessName}${p.industry ? `, ${p.industry}` : ""}${p.city || p.region ? `, ${[p.city, p.region].filter(Boolean).join(", ")}` : ""}
 Campaigns: ${(entries ?? []).map((e) => `${((Array.isArray(e.campaign) ? e.campaign[0] : e.campaign) as { name?: string } | null)?.name ?? "campaign"}: status ${e.status}, ${e.touchCount} touches${e.priority ? `, priority ${e.priority}` : ""}`).join("; ") || "none"}
