@@ -7,6 +7,10 @@ import { getPicklistMap } from "@/server/picklists";
 import { listProspectCampaigns } from "@/server/prospect-campaigns";
 import { getLearningSummary } from "@/server/prospect-learning";
 import { NotesView } from "@/components/conversation-notes";
+import { AiSummaryPanel } from "@/components/ai-briefing";
+
+// The AI summary can take up to a minute (the most Vercel allows on every plan).
+export const maxDuration = 60;
 
 type Params = { scope?: string; campaignId?: string; status?: string; industry?: string; priority?: string; contact?: string; from?: string; to?: string };
 
@@ -92,6 +96,11 @@ export default async function ProspectSummaryPage({ searchParams }: { searchPara
             <Button asChild variant="ghost"><Link href="/prospects/summary">Reset</Link></Button>
           </form>
         </CardContent>
+      </Card>
+
+      <Card className="mt-6">
+        <CardHeader><CardTitle>AI summary</CardTitle></CardHeader>
+        <CardContent><AiSummaryPanel filter={{ ...q, scope }} /></CardContent>
       </Card>
 
       <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">

@@ -16,6 +16,10 @@ import { ContactPoints, PeoplePanel, ProspectEditor, TagEditor } from "./prospec
 import { OutreachHistory, OutreachPanel, ProspectTasks } from "./outreach-panel";
 import { QualifyButton } from "./qualify-button";
 import { KeyPointsCard } from "./key-points";
+import { BriefMeButton } from "@/components/ai-briefing";
+
+// Brief me can take up to a minute (the most Vercel allows on every plan).
+export const maxDuration = 60;
 import { Sparkles } from "lucide-react";
 import { getCampaignNeighbors, getProspectOutreach, listProspectCampaigns, listProspectWorkers } from "@/server/prospect-campaigns";
 
@@ -82,6 +86,7 @@ export default async function ProspectPage({ params, searchParams }: { params: P
         )}
         {prevHref && <Button asChild variant="outline"><Link href={prevHref} prefetch>◀ Previous Prospect</Link></Button>}
         {nextHref && <Button asChild><Link href={nextHref} prefetch>Next Prospect ▶</Link></Button>}
+        <BriefMeButton prospectId={p.id} businessName={p.businessName} />
         <Button asChild variant="outline"><Link href={`/prospects/summary${p.industry ? `?industry=${encodeURIComponent(p.industry)}` : ""}`}><Sparkles className="h-4 w-4" /> Summary</Link></Button>
         {!isPartner && <BookMeetingButton entityType="Prospect" entityId={p.id} />}
         {!isPartner && <FavoriteControl entityType="Prospect" entityId={p.id} label={p.businessName} />}
